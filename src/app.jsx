@@ -214,6 +214,10 @@ const ICONS={
   copy:'M9 9h11v11H9z M5 15H4V4h11v1',
   info:'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18 M12 11v5 M12 8h.01',
   x:'M6 6l12 12 M18 6 6 18',
+  briefcase:'M4 8h16v11H4z M9 8V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V8 M4 13h16',
+  user:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4.5 20.5a7.5 7.5 0 0 1 15 0',
+  left:'M19 12H5 M11 6l-6 6 6 6',
+  printer:'M7 9V4h10v5 M7 17H5a1 1 0 0 1-1-1v-5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v5a1 1 0 0 1-1 1h-2 M7 14h10v6H7z',
   whatsapp:'M4 20l1.3-3.9A8 8 0 1 1 8 19z M9 9.5c0 3 2.5 5.5 5.5 5.5l1.2-1.4-1.9-1-.8.8a4 4 0 0 1-2.4-2.4l.8-.8-1-1.9z',
 };
 function Icon({n,size='',className=''}){return <svg className={`ico ico-${n} ${size} ${className}`} viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[n]||''}/></svg>}
@@ -627,78 +631,160 @@ function useExportExcel(){
 const sansAccent=(s)=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
 const MOIS_COURT=['','Janv','Févr','Mars','Avr','Mai','Juin','Juil','Août','Sept','Oct','Nov','Déc'];
 
-// ─── LOGIN ────────────────────────────────────────────────────────────────────
-function Login({onLogin}){
-  // Identifiants du bureau : « SG FABAMA », « PRESIDENT FABAMA », « TRESORIERE FABAMA » (les formes courtes restent acceptées)
-  const ID_MAP={'SG FABAMA':'sg.fabama@gmail.com','PRESIDENT FABAMA':'president.fabama@gmail.com','TRESORIERE FABAMA':'tresoriere.fabama@gmail.com',
-    'SG':'sg.fabama@gmail.com','PRESIDENT':'president.fabama@gmail.com','TRESORIERE':'tresoriere.fabama@gmail.com'};
-  const normId=(v)=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9@._-]+/g,' ').trim();
-  const [login,setLogin]=useState('SG FABAMA');
+// ─── CONNEXION ────────────────────────────────────────────────────────────────
+// Deux espaces : Membres (identifiant FBMxxx) et Bureau (rôle + mot de passe).
+// Le choix du rôle n'est qu'une commodité : après connexion, la base (fonction statut_compte)
+// confirme le compte, son rôle réel et son statut. Toute incohérence = déconnexion immédiate.
+const BUREAU_ROLES=[
+  {role:'Président',email:'president.fabama@gmail.com'},
+  {role:'Trésorière',email:'tresoriere.fabama@gmail.com'},
+  {role:'Secrétaire général',email:'sg.fabama@gmail.com'},
+];
+const MSG_IDENTIFIANTS='Identifiants incorrects. Vérifiez vos informations puis réessayez.';
+const MSG_INACTIF="Votre compte membre n'est pas actuellement actif. Veuillez contacter le Bureau.";
+const normCode=(v)=>{const s=String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'');const m=s.match(/^FBM0*(\d{1,3})$/);return m?'FBM'+m[1].padStart(3,'0'):s;};
+const statutCompte=()=>supaFetch('/rest/v1/rpc/statut_compte',{method:'POST',body:'{}'});
+
+function Login({onLogin,message}){
+  const [espace,setEspace]=useState(null);   // choix sur l'écran d'accueil
+  const [etape,setEtape]=useState('choix');  // 'choix' | 'membre' | 'bureau'
+  const [code,setCode]=useState('');
+  const [role,setRole]=useState('');
   const [pass,setPass]=useState('');
   const [showPass,setShowPass]=useState(false);
-  const [remember,setRemember]=useState(false);
-  const [err,setErr]=useState('');
+  const [err,setErr]=useState(message||'');
   const [loading,setLoading]=useState(false);
-  const submit=async()=>{
-    setLoading(true);setErr('');
-    const email=ID_MAP[normId(login)]||login.trim();
-    try{
-      const {error}=await supa.auth.signInWithPassword({email,password:pass});
-      if(error)throw error;
-      onLogin();
-    }catch(e){setErr(e.message||'Identifiants incorrects')}
-    setLoading(false);
+  const [ok,setOk]=useState(false);
+  const firstRef=useRef(null);
+  useEffect(()=>{setErr(message||'')},[message]);
+  useEffect(()=>{if(etape!=='choix'&&firstRef.current)firstRef.current.focus()},[etape]);
+
+  const ouvrir=()=>{if(!espace)return;setErr('');setPass('');setShowPass(false);setEtape(espace);};
+  const retour=()=>{setErr('');setPass('');setEtape('choix');};
+  const echec=async(msg)=>{await supa.auth.signOut();setErr(msg);setLoading(false);};
+
+  const submit=async(e)=>{
+    e&&e.preventDefault();
+    if(loading)return;
+    setErr('');
+    let email;
+    if(etape==='membre'){
+      const c=normCode(code);
+      if(!/^FBM\d{3}$/.test(c)||!pass){setErr(MSG_IDENTIFIANTS);return;}
+      email=c.toLowerCase()+'@membres.fabama.cm';
+    }else{
+      const r=BUREAU_ROLES.find(x=>x.role===role);
+      if(!r||!pass){setErr(r?MSG_IDENTIFIANTS:'Sélectionnez votre rôle.');return;}
+      email=r.email;
+    }
+    setLoading(true);
+    try{await supa.auth.signInWithPassword({email,password:pass});}
+    catch(ex){
+      const reseau=ex instanceof TypeError||/fetch|network/i.test(ex.message||'');
+      return echec(reseau?'Connexion impossible. Vérifiez votre accès internet puis réessayez.':MSG_IDENTIFIANTS);
+    }
+    let p=null;try{p=await statutCompte();}catch(ex){}
+    if(etape==='membre'){
+      if(!p||p.type!=='membre')return echec(MSG_IDENTIFIANTS);
+      if(p.statut!=='actif')return echec(MSG_INACTIF);
+    }else{
+      if(!p||p.type!=='bureau'||p.role!==role)return echec(MSG_IDENTIFIANTS);
+    }
+    setOk(true);
+    setTimeout(()=>onLogin(p),380);
   };
+
+  const carte=(id,icon,titre,texte)=>(
+    <button type="button" id={'lg-c-'+id} role="radio" aria-checked={espace===id} tabIndex={espace&&espace!==id?-1:0} className={`lg-choice${espace===id?' on':''}`}
+      onClick={()=>setEspace(id)} onDoubleClick={()=>{setEspace(id);setErr('');setEtape(id);}}>
+      <span className="lg-choice-ico"><Icon n={icon}/></span>
+      <span className="lg-choice-txt"><b>{titre}</b><small>{texte}</small></span>
+      <span className="lg-choice-radio" aria-hidden="true"/>
+    </button>
+  );
+  const champMdp=(
+    <div className="lg-field">
+      <label htmlFor="lg-pass">Mot de passe</label>
+      <div className="lg-input">
+        <Icon n="lock" size="sm"/>
+        <input id="lg-pass" type={showPass?'text':'password'} value={pass} onChange={e=>setPass(e.target.value)}
+          placeholder="Votre mot de passe" autoComplete="current-password"/>
+        <button type="button" className="lg-eye" onClick={()=>setShowPass(!showPass)}
+          aria-label={showPass?'Masquer le mot de passe':'Afficher le mot de passe'} aria-pressed={showPass}><Icon n={showPass?'eyeoff':'eye'} size="sm"/></button>
+      </div>
+    </div>
+  );
+
   return(
-    <div className="login-screen">
-      <div className="login-above">
-        <div className="logo-ring">
-          <img src="/assets/logo.webp" alt="FABAMA"/>
-        </div>
+    <div className={`lg-screen${ok?' lg-out':''}`}>
+      <header className="lg-brand">
+        <div className="lg-logo"><img src="/assets/logo.webp" alt="Emblème officiel FABAMA"/></div>
         <h1>FABAMA</h1>
-        <div className="login-tagline"><span>Famille Bafia de Maroua</span></div>
-      </div>
-      <div className="login-card">
-        <div className="login-card-top">
-          <div className="user-icon-wrap"><Icon n="users"/></div>
-          <h2>Bienvenue ! 👋</h2>
-          <p>Connectez-vous à votre <strong>espace communautaire</strong></p>
+        <p className="lg-sub">Famille Bafia de Maroua</p>
+        <p className="lg-plat">Plateforme de Gestion des Membres et des Cotisations</p>
+      </header>
+
+      <main className="lg-card" aria-live="polite">
+        {etape==='choix'&&(
+          <>
+            <h2 className="lg-title">Comment souhaitez-vous vous connecter ?</h2>
+            <div className="lg-choices" role="radiogroup" aria-label="Espace de connexion"
+              onKeyDown={e=>{if(['ArrowDown','ArrowUp','ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();const n=espace==='membre'?'bureau':'membre';setEspace(n);const b=document.getElementById('lg-c-'+n);b&&b.focus();}}}>
+              {carte('membre','users','Membres','Espace personnel (membres actifs)')}
+              {carte('bureau','briefcase','Bureau','Espace de gestion (Président, Trésorier, Secrétaire général, ...)')}
+            </div>
+            <button type="button" className="lg-btn" disabled={!espace} onClick={ouvrir}>Continuer <span aria-hidden="true">→</span></button>
+            {err&&<div className="lg-error" role="alert"><Icon n="alert" size="sm"/><span>{err}</span></div>}
+          </>
+        )}
+
+        {etape!=='choix'&&(
+          <form onSubmit={submit} noValidate>
+            <button type="button" className="lg-back" onClick={retour}><Icon n="left" size="sm"/>Retour</button>
+            <div className="lg-head">
+              <span className="lg-head-ico"><Icon n={etape==='membre'?'users':'briefcase'}/></span>
+              <h2>{etape==='membre'?'Connexion — Membres':'Connexion — Bureau'}</h2>
+              <p>{etape==='membre'?'Accédez à votre espace personnel':'Sélectionnez votre rôle puis saisissez votre mot de passe'}</p>
+            </div>
+            {etape==='membre'?(
+              <div className="lg-field">
+                <label htmlFor="lg-code">ID membre</label>
+                <div className="lg-input">
+                  <Icon n="user" size="sm"/>
+                  <input id="lg-code" ref={firstRef} value={code} onChange={e=>setCode(e.target.value)} placeholder="Ex. : FBM001"
+                    autoCapitalize="characters" autoComplete="username" spellCheck={false}/>
+                </div>
+              </div>
+            ):(
+              <div className="lg-field">
+                <label htmlFor="lg-role">Rôle</label>
+                <div className="lg-input">
+                  <Icon n="briefcase" size="sm"/>
+                  <select id="lg-role" ref={firstRef} value={role} onChange={e=>setRole(e.target.value)}>
+                    <option value="">Sélectionnez votre rôle</option>
+                    {BUREAU_ROLES.map(r=><option key={r.role} value={r.role}>{r.role}</option>)}
+                  </select>
+                </div>
+              </div>
+            )}
+            {champMdp}
+            <button type="submit" className="lg-btn" disabled={loading}>
+              {loading?<><span className="lg-spin" aria-hidden="true"/>Connexion…</>:<>Se connecter <span aria-hidden="true">→</span></>}
+            </button>
+            {err&&<div className="lg-error" role="alert"><Icon n="alert" size="sm"/><span>{err}</span></div>}
+            {etape==='membre'&&<p className="lg-help">Identifiant ou mot de passe oublié ? Contactez le Secrétaire général.</p>}
+          </form>
+        )}
+      </main>
+
+      <footer className="lg-foot">
+        <div className="lg-sign">
+          <span><Icon n="eye" size="xs"/>Transparence</span><i aria-hidden="true">·</i>
+          <span><Icon n="chart" size="xs"/>Suivi</span><i aria-hidden="true">·</i>
+          <span><Icon n="users" size="xs"/>Solidarité</span>
         </div>
-        <div className="form-group">
-          <label>Identifiant</label>
-          <div className="input-wrap">
-            <span className="input-icon"><Icon n="users" size="sm"/></span>
-            <input type="text" value={login} onChange={e=>setLogin(e.target.value)} placeholder="SG FABAMA" autoCapitalize="characters" autoComplete="username" onKeyDown={e=>e.key==='Enter'&&submit()}/>
-          </div>
-        </div>
-        <div className="form-group">
-          <label>Mot de passe</label>
-          <div className="input-wrap">
-            <span className="input-icon"><Icon n="lock" size="sm"/></span>
-            <input type={showPass?'text':'password'} value={pass} onChange={e=>setPass(e.target.value)} placeholder="Entrez votre mot de passe" onKeyDown={e=>e.key==='Enter'&&submit()}/>
-            <button className="pw-toggle" onClick={()=>setShowPass(!showPass)} type="button"><Icon n={showPass?'eyeoff':'eye'} size="sm"/></button>
-          </div>
-        </div>
-        <div className="login-extras">
-          <label className="remember-wrap">
-            <input type="checkbox" checked={remember} onChange={e=>setRemember(e.target.checked)}/>
-            Se souvenir de moi
-          </label>
-          <button className="forgot-btn" type="button">Mot de passe oublié ?</button>
-        </div>
-        <button className="btn-login" onClick={submit} disabled={loading}>
-          <Icon n="lock" size="sm"/>
-          <span>{loading?'Connexion…':'Se connecter'}</span>
-          {!loading&&<span>→</span>}
-        </button>
-        <div className="login-secure"><Icon n="shield" size="xs"/> Accès sécurisé</div>
-        {err&&<div className="login-error">⚠️ {err}</div>}
-      </div>
-      <div className="login-footer">
-        <img className="footer-logo" src="/assets/logo.webp" alt="" width="28" height="28"/>
-        <p>FABAMA • Espace communautaire</p>
-        <p>© 2026 — Tous droits réservés</p>
-      </div>
+        <p>© 2026 FABAMA — Famille Bafia de Maroua</p>
+      </footer>
     </div>
   );
 }
@@ -896,6 +982,7 @@ function TabMembres({data,role}){
               <div className="row-main">
                 <div className="row-title">{m.nom}</div>
                 <div className="row-sub">
+                  {m.code_membre&&<span className="mono">{m.code_membre}</span>}
                   {BUREAU.includes(m.role)?<Chip tone="warn">{m.role}</Chip>:<span>{m.role||'Membre'}</span>}
                   {m.statut&&m.statut!=='actif'&&<Chip tone={m.statut==='debiteur'?'danger':'neutral'}>{m.statut}</Chip>}
                 </div>
@@ -1575,9 +1662,261 @@ function TabAssistant({data={}}){
 }
 
 // ─── APP PRINCIPALE ───────────────────────────────────────────────────────────
+// ─── ESPACE MEMBRE (lecture seule) ────────────────────────────────────────────
+// Toutes les données viennent de la base filtrée par RLS : un membre actif ne reçoit que SES lignes.
+const COTI_VERSE=[['inscription','Inscription'],['secours','Secours'],['timbres','Timbres'],['epargne','Épargne'],['loto','Loto'],
+  ['tontine_versee','Tontine'],['remboursement','Remboursement'],['interets','Intérêts'],['frais_collation','Collation']];
+const COTI_RECU=[['emprunt','Emprunt reçu'],['aide','Aide reçue']];
+const ORDRE_DU_JOUR=["Prière d'ouverture",'Nouvelles familiales','Inscriptions','Épargnes (Principale & Scolaire)','Gestion de la Loto',
+  'Opérations de tontines','Remboursement des dettes','Questions diverses','Collation'];
+const detailPret=(p)=>{
+  const statut=statutPret(p),retard=statut==='retard'?Math.max(0,moisCourant()-(p.mois_limite||0)):0;
+  const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0)),penalite=statut==='retard'?Math.round(solde*0.10*retard):0;
+  return {statut,retard,solde,penalite,total_du:solde+penalite};
+};
+const dateJour=(iso)=>iso?new Date(String(iso).slice(0,10)+'T00:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'}):'';
+const situationMembre=(d)=>{
+  const c=d.cotisations||[],S=k=>c.reduce((s,x)=>s+(x[k]||0),0);
+  const prets=(d.prets||[]).map(p=>({...p,...detailPret(p)}));
+  const tontine=d.tontine||[];
+  return {
+    verse:S('total'),epargne:S('epargne'),secours:S('secours'),loto:S('loto'),emprunts:S('emprunt'),aides:S('aide'),
+    moisPayes:new Set(c.map(x=>x.mois)).size,
+    prets,pretsDu:prets.reduce((s,p)=>s+p.total_du,0),
+    impayes:(d.reports||[]).reduce((s,r)=>s+(r.reste_a_payer||0),0),
+    tontine,tontineRecue:tontine.filter(t=>t.statut==='Reçu').reduce((s,t)=>s+(t.pot||120000),0),
+  };
+};
+const nomFichier=(nom)=>'Fabama_Situation_Membre_'+String(nom||'Membre').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Za-z0-9]+/g,'_').replace(/^_|_$/g,'')+'_2026';
+
+function DocSituation({moi,d,sit}){
+  const c=d.cotisations||[];
+  return(
+    <div className="pdoc">
+      <div className="pdoc-head">
+        <img src="/assets/logo.webp" alt=""/>
+        <div className="pdoc-id">
+          <div className="pdoc-org">FAMILLE BAFIA DE MAROUA (FABAMA)</div>
+          <div className="pdoc-plat">Plateforme de Gestion des Membres et des Cotisations</div>
+          <div className="pdoc-title">SITUATION DU MEMBRE — EXERCICE 2026</div>
+        </div>
+        <img src="/assets/logo.webp" alt=""/>
+      </div>
+      <table className="pdoc-kv"><tbody>
+        <tr><th>Membre</th><td>{moi.nom}</td><th>ID membre</th><td>{moi.code_membre}</td></tr>
+        <tr><th>Fonction</th><td>{moi.role||'Membre'}</td><th>Statut</th><td>{moi.statut==='actif'?'Actif':moi.statut}</td></tr>
+        <tr><th>Édité le</th><td colSpan="3">{new Date().toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'})}</td></tr>
+      </tbody></table>
+      <h3>Récapitulatif</h3>
+      <table className="pdoc-t"><tbody>
+        <tr><td>Total versé en 2026</td><td className="n">{fmt(sit.verse)} F</td></tr>
+        <tr><td>dont épargne</td><td className="n">{fmt(sit.epargne)} F</td></tr>
+        <tr><td>Tontine reçue</td><td className="n">{fmt(sit.tontineRecue)} F</td></tr>
+        <tr><td>Emprunts reçus</td><td className="n">{fmt(sit.emprunts)} F</td></tr>
+        <tr><td>Prêts : reste dû (pénalités comprises)</td><td className="n">{fmt(sit.pretsDu)} F</td></tr>
+        <tr><td>Impayés des années précédentes</td><td className="n">{fmt(sit.impayes)} F</td></tr>
+      </tbody></table>
+      <h3>Cotisations par AG</h3>
+      {c.length?<table className="pdoc-t pdoc-grid"><thead><tr><th>Mois</th>{COTI_VERSE.map(([k,l])=><th key={k} className="n">{l}</th>)}<th className="n">Total</th></tr></thead>
+        <tbody>{c.map(x=><tr key={x.mois}><td>{MOIS[x.mois]}</td>{COTI_VERSE.map(([k])=><td key={k} className="n">{x[k]?fmt(x[k]):''}</td>)}<td className="n"><b>{fmt(x.total)}</b></td></tr>)}
+        <tr className="tot"><td>Total</td>{COTI_VERSE.map(([k])=><td key={k} className="n">{fmt(c.reduce((s,x)=>s+(x[k]||0),0))}</td>)}<td className="n">{fmt(sit.verse)}</td></tr></tbody></table>
+        :<p>Aucune cotisation enregistrée.</p>}
+      <h3>Prêts</h3>
+      {sit.prets.length?<table className="pdoc-t"><thead><tr><th>Crédit</th><th>Mois</th><th>Échéance</th><th className="n">Capital</th><th className="n">Remboursé</th><th className="n">Reste dû</th><th>Statut</th></tr></thead>
+        <tbody>{sit.prets.map((p,i)=><tr key={i}><td>{p.type_credit}</td><td>{MOIS[p.mois_emprunt]||''}</td><td>{MOIS[p.mois_limite]||''}</td><td className="n">{fmt(p.capital)}</td><td className="n">{fmt(p.montant_rembourse||0)}</td><td className="n">{fmt(p.total_du)}</td><td>{p.statut==='solde'?'Soldé':p.statut==='retard'?'En retard':'En cours'}</td></tr>)}</tbody></table>
+        :<p>Aucun prêt en 2026.</p>}
+      <h3>Tontine</h3>
+      {sit.tontine.length?<table className="pdoc-t"><thead><tr><th>Rang</th><th>Mois</th><th>Statut</th><th className="n">Montant</th></tr></thead>
+        <tbody>{sit.tontine.map(t=><tr key={t.rang}><td>{t.rang}</td><td>{MOIS[t.rang]}</td><td>{t.statut}</td><td className="n">{fmt(t.pot||120000)}</td></tr>)}</tbody></table>
+        :<p>Aucun rang de tontine en 2026.</p>}
+      <div className="pdoc-foot">Document personnel généré depuis la plateforme FABAMA · Transparence · Suivi · Solidarité</div>
+    </div>
+  );
+}
+
+function ApercuDoc({titre,fichier,onClose,children}){
+  const imprimer=()=>{const t=document.title;document.title=fichier;document.body.classList.add('print-doc');
+    const fin=()=>{document.title=t;document.body.classList.remove('print-doc');window.removeEventListener('afterprint',fin);};
+    window.addEventListener('afterprint',fin);window.print();setTimeout(fin,1500);};
+  useEffect(()=>{const k=e=>e.key==='Escape'&&onClose();window.addEventListener('keydown',k);return()=>window.removeEventListener('keydown',k)},[]);
+  return(
+    <div className="apercu" role="dialog" aria-modal="true" aria-label={titre}>
+      <div className="apercu-bar">
+        <button className="btn btn-secondary" onClick={onClose}><Icon n="left" size="sm"/>Fermer</button>
+        <b>{titre}</b>
+        <button className="btn btn-primary" onClick={imprimer} autoFocus><Icon n="printer" size="sm"/>Imprimer / Exporter PDF</button>
+      </div>
+      <div className="apercu-page">{children}</div>
+    </div>
+  );
+}
+
+function MotDePasse({moi}){
+  const [a,setA]=useState(''),[n1,setN1]=useState(''),[n2,setN2]=useState(''),[msg,setMsg]=useState(null),[busy,setBusy]=useState(false);
+  const valider=async(e)=>{
+    e.preventDefault();setMsg(null);
+    if(n1.length<8)return setMsg({t:'warn',m:'Le nouveau mot de passe doit contenir au moins 8 caractères.'});
+    if(n1!==n2)return setMsg({t:'warn',m:'Les deux nouveaux mots de passe ne correspondent pas.'});
+    setBusy(true);
+    try{await supa.auth.signInWithPassword({email:_userEmail,password:a});}
+    catch(ex){setBusy(false);return setMsg({t:'warn',m:'Mot de passe actuel incorrect.'});}
+    try{await supaFetch('/auth/v1/user',{method:'PUT',body:JSON.stringify({password:n1})});setA('');setN1('');setN2('');setMsg({t:'success',m:'Mot de passe modifié. Utilisez-le à votre prochaine connexion.'});}
+    catch(ex){setMsg({t:'warn',m:'Modification impossible : '+(ex.message||'réessayez plus tard.')});}
+    setBusy(false);
+  };
+  return(
+    <form className="card" onSubmit={valider}>
+      <div className="field"><label htmlFor="pw-a">Mot de passe actuel</label><input id="pw-a" type="password" autoComplete="current-password" value={a} onChange={e=>setA(e.target.value)}/></div>
+      <div className="form-row">
+        <div className="field"><label htmlFor="pw-1">Nouveau mot de passe</label><input id="pw-1" type="password" autoComplete="new-password" value={n1} onChange={e=>setN1(e.target.value)}/></div>
+        <div className="field"><label htmlFor="pw-2">Confirmer</label><input id="pw-2" type="password" autoComplete="new-password" value={n2} onChange={e=>setN2(e.target.value)}/></div>
+      </div>
+      <button className="btn btn-primary btn-block" disabled={busy||!a||!n1||!n2}><Icon n="lock" size="sm"/>{busy?'Enregistrement…':'Changer mon mot de passe'}</button>
+      {msg&&<div style={{marginTop:12}}><Alert type={msg.t}>{msg.m}</Alert></div>}
+    </form>
+  );
+}
+
+function EspaceMembre({d,onLogout}){
+  const moi=d.moi||{};
+  const sit=situationMembre(d);
+  const [tab,setTab]=useState('situation');
+  const [apercu,setApercu]=useState(false);
+  const [menu,setMenu]=useState(false);
+  const cal=d.calendrier||[];
+  const dataCal={calendrier:cal,reunions:cal.map(x=>({mois:x.mois,date_reunion:x.date_reunion}))};
+  const next=prochaineAG(dataCal.reunions);
+  const ag=cal.find(x=>x.mois===next);
+  const TABS=[
+    {id:'situation',label:'Situation',icon:'home',titre:'Ma situation'},
+    {id:'cotisations',label:'Cotisations',icon:'wallet',titre:'Mes cotisations'},
+    {id:'prets',label:'Prêts',icon:'loan',titre:'Mes prêts et impayés'},
+    {id:'calendrier',label:'Calendrier',icon:'calendar',titre:'Calendrier et communiqués'},
+    {id:'profil',label:'Profil',icon:'user',titre:'Mon profil'},
+  ];
+  const courant=TABS.find(t=>t.id===tab);
+  const aller=(id)=>{setTab(id);setMenu(false);const m=document.querySelector('.app-main');if(m)m.scrollTop=0;};
+  const prochaineCarte=ag&&(
+    <div className="card mb-communique">
+      <div className="mb-cq-k"><Icon n="megaphone" size="sm"/>Communiqué — AG {MOIS[next]} 2026</div>
+      <div className="mb-cq-l"><Icon n="calendar" size="sm"/><span><b>{ag.date_reunion?dateJour(ag.date_reunion):'Date à confirmer par le Bureau'}</b></span></div>
+      <div className="mb-cq-l"><Icon n="house" size="sm"/><span>Famille hôte : <b>{ag.famille_nom||'À confirmer'}</b></span></div>
+      {ag.lieu&&<div className="mb-cq-l"><Icon n="pin" size="sm"/><span>{ag.lieu}</span></div>}
+    </div>
+  );
+  return(
+    <>
+    <div className="app-shell mb-shell">
+      <header className="app-header">
+        <div className="hdr-brand">
+          <img className="hdr-logo" src="/assets/logo.webp" alt="" width="34" height="34"/>
+          <div className="hdr-titles"><div className="hdr-kicker">FABAMA · Espace membre</div><div className="hdr-title">{courant.titre}</div></div>
+        </div>
+        <div className="header-right">
+          <button className="header-avatar" aria-label="Mon compte" aria-expanded={menu} onClick={()=>setMenu(!menu)}>
+            {initialesNom(moi.nom)}
+            <div className={`user-dropdown${menu?' open':''}`} onClick={e=>e.stopPropagation()}>
+              <p><b>{moi.nom}</b>{moi.code_membre}</p>
+              <button onClick={()=>{setMenu(false);onLogout()}}><Icon n="logout" size="sm"/>Déconnexion</button>
+            </div>
+          </button>
+        </div>
+      </header>
+      <nav className="tabs-nav" aria-label="Navigation de l'espace membre">
+        {TABS.map(t=><button key={t.id} className={`tab-btn${tab===t.id?' active':''}`} aria-current={tab===t.id?'page':undefined} onClick={()=>aller(t.id)}><Icon n={t.icon}/>{t.label}</button>)}
+      </nav>
+      <main className="app-main">
+        {tab==='situation'&&(
+          <div className="tab-content">
+            <div className="mb-hello"><Avatar name={moi.nom} size={48}/><div><div className="mb-hello-n">{moi.nom}</div><div className="mb-hello-s">{moi.code_membre} · {moi.role||'Membre'} · <span className="chip ok">Actif</span></div></div></div>
+            <div className="stats c3">
+              <Stat wide label="Total versé en 2026" value={fmt(sit.verse)} unit="F" tone="brand" icon="wallet" hint={`${sit.moisPayes} AG avec versement`}/>
+              <Stat label="Épargne cumulée" value={fmt(sit.epargne)} unit="F" icon="save"/>
+              <Stat label="Tontine reçue" value={fmt(sit.tontineRecue)} unit="F" icon="cycle"/>
+              <Stat label="Prêts : reste dû" value={fmt(sit.pretsDu)} unit="F" tone={sit.pretsDu?'danger':''} icon="loan"/>
+              <Stat label="Impayés antérieurs" value={fmt(sit.impayes)} unit="F" tone={sit.impayes?'danger':''} icon="alert"/>
+            </div>
+            {sit.tontine.length>0&&<><Sec title="Ma tontine"/><div className="list">{sit.tontine.map(t=>(
+              <div className="row" key={t.rang}><div className={`date-block ${t.statut==='Reçu'?'':'gold'}`}><div className="m">Rang</div><div className="d">{t.rang}</div></div>
+                <div className="row-main"><div className="row-title">AG de {MOIS[t.rang]} 2026</div><div className="row-sub">{fmt(t.pot||120000)} F</div></div>
+                {t.statut==='Reçu'?<Chip tone="ok" icon="check">Reçu</Chip>:<Chip tone="warn" icon="clock">{t.statut||'À venir'}</Chip>}</div>))}</div></>}
+            {prochaineCarte&&<><Sec title="Prochaine AG"/>{prochaineCarte}</>}
+            <button className="btn btn-primary btn-block" style={{marginTop:16}} onClick={()=>setApercu(true)}><Icon n="download" size="sm"/>Mon récapitulatif 2026 (PDF)</button>
+          </div>
+        )}
+        {tab==='cotisations'&&(
+          <div className="tab-content">
+            {(d.cotisations||[]).length===0?<Empty icon="wallet" title="Aucune cotisation" text="Aucun versement enregistré pour 2026."/>:
+            <div className="list">{(d.cotisations||[]).map(x=>(
+              <div className="row mb-coti" key={x.mois}>
+                <div className="date-block"><div className="m">{MOIS_COURT[x.mois]}</div><div className="d">AG</div></div>
+                <div className="row-main">
+                  <div className="row-title">{MOIS[x.mois]} 2026</div>
+                  <div className="row-sub mb-detail">{COTI_VERSE.filter(([k])=>x[k]).map(([k,l])=><span key={k}>{l} {fmt(x[k])}</span>)}
+                    {COTI_RECU.filter(([k])=>x[k]).map(([k,l])=><Chip key={k} tone="warn">{l} {fmt(x[k])} F</Chip>)}</div>
+                </div>
+                <div className="row-right"><Amt v={x.total}/></div>
+              </div>))}
+              <div className="row mb-total"><div className="row-main"><div className="row-title">Total versé</div></div><div className="row-right"><Amt v={sit.verse}/></div></div>
+            </div>}
+          </div>
+        )}
+        {tab==='prets'&&(
+          <>
+            {sit.prets.length?<TabPrets data={{prets:d.prets,reports:[]}}/>:<div className="tab-content"><Empty icon="check" title="Aucun prêt" text="Vous n’avez pas de prêt en 2026."/></div>}
+            <div className="tab-content" style={{paddingTop:0}}>
+              <Sec title="Impayés des années précédentes"/>
+              {(d.reports||[]).filter(r=>(r.reste_a_payer||0)>0).length===0?<Alert type="success">Aucun impayé antérieur.</Alert>:
+              <div className="list">{(d.reports||[]).filter(r=>(r.reste_a_payer||0)>0).map((r,i)=>(
+                <div className="row" key={i}><div className="row-main"><div className="row-title">{r.type_report} {r.annee_source}</div>
+                  <div className="row-sub">dû {fmt(r.montant_du)}{r.penalite?` + pénalité ${fmt(r.penalite)}`:''}{r.montant_rembourse?` · versé ${fmt(r.montant_rembourse)}`:''}</div></div>
+                  <div className="row-right"><Amt v={r.reste_a_payer} tone="neg"/></div></div>))}</div>}
+            </div>
+          </>
+        )}
+        {tab==='calendrier'&&(
+          <>
+            {prochaineCarte&&<div className="tab-content" style={{paddingBottom:0}}>{prochaineCarte}
+              <div className="card"><div className="mb-cq-k"><Icon n="clipboard" size="sm"/>Ordre du jour</div>
+                <ol className="mb-odj">{ORDRE_DU_JOUR.map(o=><li key={o}>{o}</li>)}</ol>
+                <p className="note">L’heure et les repères sont précisés dans le communiqué officiel du Bureau.</p></div></div>}
+            <TabReception data={dataCal}/>
+          </>
+        )}
+        {tab==='profil'&&(
+          <div className="tab-content">
+            <div className="card">
+              <div className="mb-hello" style={{margin:0}}><Avatar name={moi.nom} size={48}/><div><div className="mb-hello-n">{moi.nom}</div><div className="mb-hello-s">{moi.role||'Membre'}</div></div></div>
+              <dl className="mb-kv"><dt>ID membre</dt><dd>{moi.code_membre}</dd><dt>Statut</dt><dd>Actif</dd>{moi.telephone&&<><dt>Téléphone</dt><dd>{moi.telephone}</dd></>}</dl>
+              <p className="note">Une information à corriger ? Signalez-la au Secrétaire général.</p>
+            </div>
+            <Sec title="Mot de passe"/>
+            <MotDePasse moi={moi}/>
+            <Sec title="Documents"/>
+            <button className="btn btn-secondary btn-block" onClick={()=>setApercu(true)}><Icon n="download" size="sm"/>Situation 2026 — prévisualiser / imprimer</button>
+          </div>
+        )}
+      </main>
+      <nav className="bottom-nav" aria-label="Navigation">
+        <div className="bottom-nav-items">
+          {TABS.map(t=>(
+            <button key={t.id} className={`bnav-btn${tab===t.id?' active':''}`} aria-current={tab===t.id?'page':undefined} onClick={()=>aller(t.id)}>
+              <span className="bnav-pill"><Icon n={t.icon}/></span><span className="bnav-label">{t.label}</span>
+            </button>))}
+        </div>
+      </nav>
+    </div>
+      {apercu&&<ApercuDoc titre="Ma situation 2026" fichier={nomFichier(moi.nom)} onClose={()=>setApercu(false)}><DocSituation moi={moi} d={d} sit={sit}/></ApercuDoc>}
+    </>
+  );
+}
+
 function App(){
   const [auth,setAuth]=useState(null);
   const [role,setRole]=useState(null);
+  const [profil,setProfil]=useState(null);      // résultat de statut_compte (bureau / membre)
+  const [membre,setMembre]=useState(null);      // données personnelles du membre connecté
+  const [loginMsg,setLoginMsg]=useState('');
   const [activeTab,setActiveTab]=useState('dashboard');
   const [data,setData]=useState({membres:[],reunions:[],tontine:[],prets:[],cotisations:[],reports:[],calendrier:[],synthese:[]});
   const [loading,setLoading]=useState(true);
@@ -1622,14 +1961,32 @@ function App(){
     setLoading(false);
   };
 
-  const login=()=>{supa.auth.getUser().then(({data:d})=>{if(d?.user){setAuth(d.user);loadData(d.user);}})};
-  const logout=()=>{try{localStorage.removeItem(CACHE_KEY)}catch(e){}supa.auth.signOut();setAuth(null);setRole(null)};
+  // Espace membre : uniquement les lignes que la base (RLS) autorise pour ce compte
+  const loadMembre=async()=>{
+    setLoading(true);
+    const q=(p,o)=>supaFetch(p,o).catch(()=>null);
+    const [m,cots,p,rep,t,cal]=await Promise.all([
+      q('/rest/v1/membres?select=id,nom,telephone,role,statut,code_membre'),
+      q('/rest/v1/cotisations?select=mois,inscription,secours,timbres,epargne,loto,tontine_versee,remboursement,interets,emprunt,aide,frais_collation,total&annee=eq.2026&order=mois.asc'),
+      q('/rest/v1/prets?select=*&annee=eq.2026'),
+      q('/rest/v1/reports_impayes?select=*'),
+      q('/rest/v1/tontine?select=rang,beneficiaire_nom,statut,date_paiement,pot&annee=eq.2026&order=rang.asc'),
+      q('/rest/v1/rpc/membre_calendrier',{method:'POST',body:'{}'}),
+    ]);
+    const moi=(m||[])[0];
+    if(!moi||moi.statut!=='actif'){logout(m?MSG_INACTIF:'Connexion impossible. Vérifiez votre accès internet puis réessayez.');setLoading(false);return;}
+    setMembre({moi,cotisations:cots||[],prets:p||[],reports:rep||[],tontine:t||[],calendrier:cal||[]});
+    setLoading(false);
+  };
+  const login=(p)=>{supa.auth.getUser().then(({data:d})=>{if(d?.user){setLoginMsg('');setAuth(d.user);setProfil(p||null);if(p&&p.type==='membre')loadMembre();else loadData(d.user);}})};
+  const logout=(msg)=>{try{localStorage.removeItem(CACHE_KEY)}catch(e){}supa.auth.signOut();setAuth(null);setRole(null);setProfil(null);setMembre(null);setActiveTab('dashboard');setLoginMsg(typeof msg==='string'?msg:'')};
 
   // ── Hooks supplémentaires (avant tout return conditionnel) ──
   const [showUserMenu,setShowUserMenu]=useState(false);
   const [showMore,setShowMore]=useState(false);
 
-  if(!auth)return <Login onLogin={login}/>;
+  if(!auth)return <Login onLogin={login} message={loginMsg}/>;
+  if(profil&&profil.type==='membre')return (loading||!membre)?<Loading/>:<EspaceMembre d={membre} onLogout={logout}/>;
 
   const impayes167k=(data.reports||[]).some(r=>(r.reste_a_payer||0)>0);
 

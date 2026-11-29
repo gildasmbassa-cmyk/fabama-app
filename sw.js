@@ -1,4 +1,4 @@
-const CACHE='fabama-v6';
+const CACHE='fabama-v7';
 const ASSETS=['/','/index.html','/app.js','/manifest.json','/icon-192.png','/icon-512.png','/assets/logo.webp','/assets/fond.webp','/assets/favicon.png','/assets/logo-officiel.png',
   'https://unpkg.com/react@18.3.1/umd/react.production.min.js','https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js'];
 
