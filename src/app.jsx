@@ -226,7 +226,389 @@ function Progress({value,max,tone}){const p=max>0?Math.max(0,Math.min(100,Math.r
 function Sec({title,action,onAction}){return <div className="sec"><h2>{title}</h2>{action&&<button className="section-link" onClick={onAction}>{action}</button>}</div>}
 function Empty({icon='info',title,text}){return <div className="empty"><div className="sq"><Icon n={icon} size="lg"/></div><h3>{title}</h3>{text&&<p>{text}</p>}</div>}
 function Amt({v,tone,unit=true}){return <span className={`amt ${tone||''}`}>{fmt(v)}{unit&&<small>F</small>}</span>}
-const downloadCSV=(name,rows)=>{const csv=rows.map(r=>r.join(';')).join('\n');const a=document.createElement('a');a.href='data:text/csv;charset=utf-8,﻿'+encodeURIComponent(csv);a.download=name;a.click();};
+// ══ EXPORTS EXCEL OFFICIELS — début (bloc sans JSX : testable sous Node avec exceljs) ══
+// En-tête + logo, totaux lignes/colonnes (formules), bilan de caisse (kola = sortie), signatures du bureau.
+const ASSO={nom:'FAMILLE BAFIA DE MAROUA (FABAMA)',devise:"Association familiale d'entraide, d'épargne et de tontine",
+  siege:"Siège : Maroua — Région de l'Extrême-Nord — République du Cameroun",ville:'Maroua',annee:2026};
+const XC={vert:'FF184D2E',or:'FFC9A227',orClair:'FFF7EDCB',gris:'FFF3F4F6',blanc:'FFFFFFFF',texte:'FF1F2937'};
+const XNUM='#,##0;-#,##0;"-"';
+// Colonnes des cotisations d'une AG (Secours avant Épargne). Le total de la base = somme de ces colonnes.
+const AG_COLS=[['inscription','Inscription'],['secours','Secours'],['epargne','Épargne'],['loto','Loto'],['tontine_versee','Tontine'],
+  ['frais_collation','Kola'],['timbres','Timbres'],['remboursement','Rembours.'],['interets','Intérêts']];
+
+const xlCol=i=>{let s='';i+=1;while(i>0){const m=(i-1)%26;s=String.fromCharCode(65+m)+s;i=Math.floor((i-1)/26);}return s;};
+const xlFill=c=>({type:'pattern',pattern:'solid',fgColor:{argb:c}});
+const xlTrait={style:'thin',color:{argb:'FFA3A3A3'}};
+const xlBord={top:xlTrait,left:xlTrait,bottom:xlTrait,right:xlTrait};
+const F=(formula,result)=>({formula,result});
+const xc=(ws,addr,v,st={})=>{
+  const c=ws.getCell(addr);c.value=v;
+  c.font={name:'Arial',size:st.size||10,bold:!!st.bold,italic:!!st.italic,color:{argb:st.color||XC.texte}};
+  c.alignment={horizontal:st.h||'left',vertical:'middle',wrapText:!!st.wrap};
+  if(st.fill)c.fill=xlFill(st.fill);
+  if(st.border)c.border=xlBord;
+  if(st.num)c.numFmt=XNUM;
+  return c;
+};
+// Cellules fusionnées (colonnes 0-based) : style appliqué à toute la plage pour les bordures et le fond
+const xm=(ws,r1,c1,r2,c2,v,st={})=>{
+  if(c2>c1||r2>r1)ws.mergeCells(r1,c1+1,r2,c2+1);
+  for(let r=r1;r<=r2;r++)for(let k=c1;k<=c2;k++){const c=ws.getCell(xlCol(k)+r);if(st.border)c.border=xlBord;if(st.fill)c.fill=xlFill(st.fill);}
+  return xc(ws,xlCol(c1)+r1,v,st);
+};
+
+const nombreEnLettres=(n)=>{
+  n=Math.round(Math.abs(Number(n)||0));if(n===0)return 'zéro';
+  const U=['','un','deux','trois','quatre','cinq','six','sept','huit','neuf','dix','onze','douze','treize','quatorze','quinze','seize','dix-sept','dix-huit','dix-neuf'];
+  const D=['','dix','vingt','trente','quarante','cinquante','soixante','soixante','quatre-vingt','quatre-vingt'];
+  const de99=x=>{if(x<20)return U[x];const d=Math.floor(x/10),u=x%10;
+    if(d===7||d===9)return D[d]+(d===7&&u===1?'-et-':'-')+U[10+u];
+    if(u===0)return D[d]+(d===8?'s':'');
+    return D[d]+(u===1&&d!==8?'-et-':'-')+U[u];};
+  const de999=x=>{const c=Math.floor(x/100),r=x%100;let s='';
+    if(c)s=(c>1?U[c]+'-':'')+'cent'+(c>1&&!r?'s':'');
+    if(r)s+=(s?'-':'')+de99(r);return s;};
+  const p=[],g=Math.floor(n/1e9),m=Math.floor(n/1e6)%1000,k=Math.floor(n/1000)%1000,r=n%1000;
+  if(g)p.push(de999(g)+'-milliard'+(g>1?'s':''));
+  if(m)p.push(de999(m)+'-million'+(m>1?'s':''));
+  if(k)p.push(k===1?'mille':de999(k).replace(/s$/,'')+'-mille');
+  if(r)p.push(de999(r));
+  return p.join('-');
+};
+const montantEnLettres=n=>(n<0?'moins ':'')+nombreEnLettres(n)+' francs CFA';
+const fmtF=n=>Math.round(Number(n)||0).toLocaleString('fr-FR').replace(/[  ]/g,' ')+' F CFA';
+const dateLongue=iso=>{if(!iso)return '';const [y,m,d]=String(iso).slice(0,10).split('-').map(Number);return `${d===1?'1er':d} ${MOIS[m].toLowerCase()} ${y}`;};
+
+const misePage=(ws,titre,paysage)=>{
+  ws.pageSetup={paperSize:9,orientation:paysage?'landscape':'portrait',fitToPage:true,fitToWidth:1,fitToHeight:0,horizontalCentered:true,
+    margins:{left:0.4,right:0.4,top:0.45,bottom:0.6,header:0.2,footer:0.3}};
+  ws.headerFooter={oddFooter:`&L&"Arial,Italique"&8FABAMA — Document officiel&C&"Arial"&8${titre}&R&"Arial"&8Page &P / &N`};
+};
+
+// En-tête officiel : logo, raison sociale, siège, filet or, référence, date, titre, sous-titre. Renvoie la 1re ligne libre.
+const enTete=(ws,ctx,n,titre,sousTitre,ref)=>{
+  const L=n-1;
+  [[1,ASSO.nom,{size:15,bold:true,color:XC.vert}],[2,ASSO.devise,{size:9,italic:true}],[3,ASSO.siege,{size:9}],
+   [4,`Exercice ${ASSO.annee}`,{size:9,bold:true,color:XC.or}]].forEach(([r,v,st])=>xm(ws,r,0,r,L,v,{...st,h:'center'}));
+  ws.getRow(1).height=24;[2,3,4].forEach(r=>{ws.getRow(r).height=15;});
+  ws.getRow(5).height=4;for(let k=0;k<=L;k++)ws.getCell(xlCol(k)+5).fill=xlFill(XC.or);
+  const mi=Math.max(1,Math.floor(n/2));
+  xm(ws,6,0,6,mi-1,ref||'',{size:8,italic:true});
+  xm(ws,6,mi,6,L,`${ASSO.ville}, le ${dateLongue(ctx.aujourdhui)}`,{size:8,italic:true,h:'right'});
+  ws.getRow(6).height=16;
+  xm(ws,7,0,7,L,titre,{size:13,bold:true,color:XC.blanc,fill:XC.vert,h:'center'});ws.getRow(7).height=24;
+  let r=8;
+  if(sousTitre){xm(ws,8,0,8,L,sousTitre,{size:9,bold:true,fill:XC.orClair,h:'center',wrap:true});ws.getRow(8).height=22;r=9;}
+  if(ctx.logoId!=null)ws.addImage(ctx.logoId,{tl:{col:0.08,row:0.1},ext:{width:80,height:80}});
+  return r+1;
+};
+
+// 3 blocs de signature symétriques par rapport au centre de la page, d'après les largeurs réelles des colonnes.
+// Élargit au besoin (≤ 4) la colonne la plus large et la dernière pour une symétrie exacte.
+const _blocs=(w)=>{
+  const n=w.length,T=w.reduce((a,b)=>a+b,0),pre=[0];w.forEach(x=>pre.push(pre[pre.length-1]+x));
+  let best=null;
+  for(let i=0;i<n;i++)for(let j=i+1;j<n;j++)for(let k=j;k<n;k++)for(let m=k+1;m<n;m++){
+    const WL=pre[i+1],WR=T-pre[m],WM=pre[k+1]-pre[j];
+    if(Math.min(WL,WR,WM)<0.18*T)continue;
+    const c=Math.abs(WL-WR)+2*Math.abs((pre[j]+pre[k+1])/2-T/2)+0.05*(Math.abs(WL-0.3*T)+Math.abs(WR-0.3*T)+Math.abs(WM-0.3*T));
+    if(!best||c<best.c)best={c,g:[[0,i],[j,k],[m,n-1]]};
+  }
+  return best;
+};
+const blocsSymetriques=(ws,n)=>{
+  const w0=Array.from({length:n},(_,k)=>ws.getColumn(k+1).width||10);
+  let big=0;for(let k=0;k<n-1;k++)if(w0[k]>w0[big])big=k;
+  const paires=[];
+  if(n<=8){for(let p=0;p<n;p++)for(let q=p+1;q<n;q++)paires.push([p,q]);}
+  else paires.push([big,n-1],[0,n-1],[0,big]);
+  let best=null;
+  paires.forEach(([p,q])=>{
+    for(let a=0;a<=16;a++)for(let b=0;b<=16;b++){
+      const w=[...w0];w[p]+=a/4;w[q]+=b/4;
+      const r=_blocs(w);if(!r)continue;const c=r.c+0.02*(a+b)/4;
+      if(!best||c<best.c)best={c,w,g:r.g};
+    }
+  });
+  if(!best)return [[0,0],[Math.floor(n/2),Math.floor(n/2)],[n-1,n-1]];
+  best.w.forEach((x,k)=>{ws.getColumn(k+1).width=x;});
+  return best.g;
+};
+// Bloc « Fait à … » + signatures des trois membres du bureau, colonnes réparties par largeur
+const signatures=(ws,ctx,r,n)=>{
+  const L=n-1;
+  xm(ws,r,0,r,L,`Fait à ${ASSO.ville}, le ${dateLongue(ctx.aujourdhui)}`,{italic:true,h:'right'});r+=2;
+  const grp=blocsSymetriques(ws,n);
+  [['La Trésorière',ctx.bureau.tresoriere],['Le Secrétaire général',ctx.bureau.sg],['Le Président',ctx.bureau.president]].forEach(([t,nom],i)=>{
+    const [c1,c2]=grp[i];
+    xm(ws,r,c1,r,c2,t,{bold:true,h:'center'});
+    xm(ws,r+1,c1,r+1,c2,'(signature et cachet)',{italic:true,size:8,h:'center',color:'FF6B7280'});
+    xm(ws,r+3,c1,r+3,c2,'.'.repeat(45),{size:9,h:'center',color:'FF6B7280'});
+    xm(ws,r+4,c1,r+4,c2,nom||'',{size:9,h:'center',wrap:true,bold:true});
+  });
+  ws.getRow(r+4).height=26;
+  return r+5;
+};
+
+const ctxBureau=(data)=>{
+  const ms=data.membres||[],q=re=>(ms.find(m=>re.test(String(m.role||'')))||{}).nom||'';
+  return {president:q(/^pr[ée]sident/i),sg:q(/^secr/i),tresoriere:q(/^tr[ée]sori/i)};
+};
+
+// ── Feuille « AG <Mois> » : cotisations + bilan de caisse + observations + signatures ──
+const feuilleAG=(wb,ctx,data,m)=>{
+  const ws=wb.addWorksheet(`AG ${MOIS[m]}`,{views:[{showGridLines:false}]});
+  const n=AG_COLS.length+3,L=n-1,lastC=xlCol(n-2),totC=xlCol(L);
+  ws.columns=[{width:5},{width:30},...AG_COLS.map(()=>({width:11.5})),{width:14}];
+  const reu=(data.reunions||[]).find(x=>x.mois===m)||{};
+  const t=(data.tontine||[]).find(x=>x.rang===m&&x.statut==='Reçu');
+  const hote=hoteDe(data,m),benef=beneficiaireDe(data,m);
+  const sous=[reu.date_reunion?`Assemblée générale du ${dateLongue(reu.date_reunion)}`:`Assemblée générale de ${MOIS[m].toLowerCase()} ${ASSO.annee}`,
+    hote&&`Réception : famille ${hote}`,benef&&`Bénéficiaire de la tontine : ${benef}`].filter(Boolean).join('     •     ');
+  let r=enTete(ws,ctx,n,`RÉCAPITULATIF DE L'ASSEMBLÉE GÉNÉRALE — ${MOIS[m].toUpperCase()} ${ASSO.annee}`,sous,
+    `Réf. : N° ${String(m).padStart(3,'0')}/FABAMA/SG/${ASSO.annee}`);
+
+  // I. Cotisations
+  xm(ws,r,0,r,L,'I. COTISATIONS ET VERSEMENTS DES MEMBRES (montants en FCFA)',{bold:true,color:XC.vert,size:11});r++;
+  ['N°','Nom et prénom',...AG_COLS.map(c=>c[1]),'TOTAL VERSÉ'].forEach((h,k)=>
+    xc(ws,xlCol(k)+r,h,{bold:true,color:XC.blanc,fill:XC.vert,h:'center',border:true,wrap:true,size:9}));
+  ws.getRow(r).height=26;r++;
+  const cs=(data.cotisations||[]).filter(c=>c.mois===m).sort((a,b)=>String(a.membre_nom).localeCompare(String(b.membre_nom),'fr'));
+  const r1=r;
+  cs.forEach((c,i)=>{
+    const z=i%2?XC.gris:null;let s=0;
+    xc(ws,'A'+r,i+1,{h:'center',border:true,fill:z,size:9});
+    xc(ws,'B'+r,c.membre_nom,{border:true,fill:z,size:9});
+    AG_COLS.forEach(([k],j)=>{const v=Number(c[k]||0);s+=v;xc(ws,xlCol(j+2)+r,v,{num:true,h:'right',border:true,fill:z,size:9});});
+    xc(ws,totC+r,F(`SUM(C${r}:${lastC}${r})`,s),{num:true,bold:true,h:'right',border:true,fill:XC.orClair,size:9});
+    r++;
+  });
+  const r2=Math.max(r1,r-1),rT=r;
+  xm(ws,rT,0,rT,1,'TOTAL GÉNÉRAL',{bold:true,fill:XC.or,border:true,h:'center'});
+  const sums={};
+  AG_COLS.forEach(([k],j)=>{const v=cs.reduce((a,c)=>a+Number(c[k]||0),0),X=xlCol(j+2);sums[k]=v;
+    xc(ws,X+rT,F(`SUM(${X}${r1}:${X}${r2})`,v),{num:true,bold:true,fill:XC.or,border:true,h:'right'});});
+  const totE=Object.values(sums).reduce((a,b)=>a+b,0);
+  xc(ws,totC+rT,F(`SUM(${totC}${r1}:${totC}${r2})`,totE),{num:true,bold:true,fill:XC.or,border:true,h:'right'});
+  ws.getRow(rT).height=20;r=rT+1;
+  xm(ws,r,0,r,L,F(`IF(${totC}${rT}=SUM(C${rT}:${lastC}${rT}),"✔ Contrôle : total des lignes = total des colonnes","✘ Écart entre le total des lignes et celui des colonnes")`,
+    '✔ Contrôle : total des lignes = total des colonnes'),{italic:true,size:8,color:XC.vert,h:'right'});
+  r+=2;
+
+  // II. Bilan de caisse : entrées (B / C:D) à gauche, sorties (F:J / K:L) à droite
+  ws.getRow(r-1).addPageBreak();
+  xm(ws,r,0,r,L,'II. BILAN DE CAISSE DU MOIS (montants en FCFA)',{bold:true,color:XC.vert,size:11});r++;
+  const SL=[5,n-3],SA=[n-2,L],sA=xlCol(SA[0]);
+  const th=(c1,c2,v)=>xm(ws,r,c1,r,c2,v,{bold:true,color:XC.blanc,fill:XC.vert,h:'center',border:true,size:9});
+  th(1,1,'ENTRÉES');th(2,3,'Montant');th(SL[0],SL[1],'SORTIES');th(SA[0],SA[1],'Montant');r++;
+  const kolaX=xlCol(2+AG_COLS.findIndex(c=>c[0]==='frais_collation'));
+  const entrees=AG_COLS.map(([k,l],j)=>[l,F(`${xlCol(j+2)}${rT}`,sums[k])]);
+  const sorties=[['kola',"Kola (collation de l'AG)",F(`${kolaX}${rT}`,sums.frais_collation)]];
+  if(t)sorties.push(['tontine',`Tontine versée — ${t.beneficiaire_nom}`,Number(t.pot||120000)]);
+  cs.filter(c=>c.emprunt>0).forEach(c=>sorties.push(['credit',`Crédit accordé — ${c.membre_nom}`,Number(c.emprunt)]));
+  cs.filter(c=>c.aide>0).forEach(c=>sorties.push(['aide',`Aide — ${c.membre_nom}`,Number(c.aide)]));
+  if(Number(reu.depenses_diverses)>0)sorties.push(['divers','Dépenses diverses',Number(reu.depenses_diverses)]);
+  const cat={kola:[],tontine:[],credit:[],aide:[],divers:[]};
+  const b1=r,nb=Math.max(entrees.length,sorties.length);
+  for(let i=0;i<nb;i++){
+    const e=entrees[i],s=sorties[i];
+    xc(ws,'B'+r,e?e[0]:'',{border:true,size:9});
+    xm(ws,r,2,r,3,e?e[1]:null,{num:true,h:'right',border:true,size:9});
+    const fk=s&&s[0]==='kola'?XC.orClair:null;
+    xm(ws,r,SL[0],r,SL[1],s?s[1]:'',{border:true,size:9,fill:fk,bold:!!fk});
+    xm(ws,r,SA[0],r,SA[1],s?s[2]:null,{num:true,h:'right',border:true,size:9,fill:fk,bold:!!fk});
+    if(s)cat[s[0]].push(sA+r);
+    r++;
+  }
+  const b2=r-1,totS=sorties.reduce((a,s)=>a+(typeof s[2]==='object'?s[2].result:s[2]),0);
+  xc(ws,'B'+r,'TOTAL ENTRÉES',{bold:true,fill:XC.or,border:true});
+  xm(ws,r,2,r,3,F(`SUM(C${b1}:C${b2})`,totE),{num:true,bold:true,fill:XC.or,border:true,h:'right'});
+  xm(ws,r,SL[0],r,SL[1],'TOTAL SORTIES',{bold:true,fill:XC.or,border:true});
+  xm(ws,r,SA[0],r,SA[1],F(`SUM(${sA}${b1}:${sA}${b2})`,totS),{num:true,bold:true,fill:XC.or,border:true,h:'right'});
+  const rTot=r;r+=2;
+  const solde=totE-totS;
+  xm(ws,r,1,r,SL[1],'SOLDE DU MOIS (Total entrées − Total sorties)',{bold:true,color:XC.blanc,fill:XC.vert,border:true,size:11});
+  xm(ws,r,SA[0],r,SA[1],F(`C${rTot}-${sA}${rTot}`,solde),{num:true,bold:true,color:XC.blanc,fill:XC.vert,border:true,h:'right',size:11});
+  ws.getRow(r).height=22;const rSolde=r;r++;
+  xm(ws,r,1,r,L,`Arrêté le présent bilan à la somme de : ${montantEnLettres(solde)} (${fmtF(solde)}).`,{italic:true,size:9,wrap:true});
+  ws.getRow(r).height=26;r+=2;
+
+  // III. Observations
+  xm(ws,r,0,r,L,'III. OBSERVATIONS',{bold:true,color:XC.vert,size:11});r++;
+  const obs=String(reu.notes||'').trim();
+  xm(ws,r,0,r+2,L,obs||'',{size:9,wrap:true,border:true});r+=4;
+  r=signatures(ws,ctx,r,n);
+  misePage(ws,`Récapitulatif AG — ${MOIS[m]} ${ASSO.annee}`,true);
+  return {nom:ws.name,rT,totE,totS,solde,sums,cat,
+    ref:k=>`'${ws.name}'!${xlCol(2+AG_COLS.findIndex(c=>c[0]===k))}${rT}`,
+    soldeRef:`'${ws.name}'!${sA}${rSolde}`};
+};
+
+// ── Feuille « Synthèse annuelle » : une ligne par AG, liée aux feuilles AG par formules ──
+const remplirSyntheseAnnuelle=(ws,ctx,infos)=>{
+  const SO=[['kola','Kola'],['tontine','Tontine versée'],['credit','Crédits'],['aide','Aides'],['divers','Dépenses diverses']];
+  const n=2+AG_COLS.length+1+SO.length+1+2,L=n-1;
+  const cE=2,cTE=cE+AG_COLS.length,cS=cTE+1,cTS=cS+SO.length,cSo=cTS+1,cCu=cSo+1;
+  ws.columns=[{width:12},{width:11},...AG_COLS.map(()=>({width:10.5})),{width:13},...SO.map(()=>({width:10.5})),{width:13},{width:12},{width:13}];
+  let r=enTete(ws,ctx,n,`SYNTHÈSE ANNUELLE DES ASSEMBLÉES GÉNÉRALES — EXERCICE ${ASSO.annee}`,
+    `${infos.length} assemblée${infos.length>1?'s':''} générale${infos.length>1?'s':''} récapitulée${infos.length>1?'s':''} — montants en FCFA — chaque ligne renvoie à la feuille de l'AG`,
+    `Réf. : N° 100/FABAMA/SG/${ASSO.annee}`);
+  const g=(c1,c2,v,f)=>xm(ws,r,c1,r,c2,v,{bold:true,color:XC.blanc,fill:f,h:'center',border:true,size:9});
+  g(0,1,'',XC.vert);g(cE,cTE,'ENTRÉES',XC.vert);g(cS,cTS,'SORTIES',XC.vert);g(cSo,cCu,'RÉSULTAT',XC.vert);r++;
+  ['Mois','Date AG',...AG_COLS.map(c=>c[1]),'TOTAL ENTRÉES',...SO.map(s=>s[1]),'TOTAL SORTIES','SOLDE','SOLDE CUMULÉ'].forEach((h,k)=>
+    xc(ws,xlCol(k)+r,h,{bold:true,color:XC.blanc,fill:XC.vert,h:'center',border:true,wrap:true,size:9}));
+  ws.getRow(r).height=28;r++;
+  const r1=r;let cumul=0;
+  const tot=Array(n).fill(0);
+  infos.forEach((x,i)=>{
+    const z=i%2?XC.gris:null,st={num:true,h:'right',border:true,fill:z,size:9};
+    xc(ws,'A'+r,MOIS[x.mois],{border:true,fill:z,size:9,bold:true});
+    xc(ws,'B'+r,x.date?fmtDateFR(x.date):'',{border:true,fill:z,size:9,h:'center'});
+    AG_COLS.forEach(([k],j)=>{xc(ws,xlCol(cE+j)+r,F(x.ref(k),x.sums[k]),st);tot[cE+j]+=x.sums[k];});
+    xc(ws,xlCol(cTE)+r,F(`SUM(${xlCol(cE)}${r}:${xlCol(cTE-1)}${r})`,x.totE),{...st,bold:true,fill:XC.orClair});tot[cTE]+=x.totE;
+    SO.forEach(([k],j)=>{
+      const refs=x.cat[k],v=x.vals[k];tot[cS+j]+=v;
+      xc(ws,xlCol(cS+j)+r,refs.length?F(refs.map(a=>`'${x.nom}'!${a}`).join('+'),v):0,st);
+    });
+    xc(ws,xlCol(cTS)+r,F(`SUM(${xlCol(cS)}${r}:${xlCol(cTS-1)}${r})`,x.totS),{...st,bold:true,fill:XC.orClair});tot[cTS]+=x.totS;
+    xc(ws,xlCol(cSo)+r,F(`${xlCol(cTE)}${r}-${xlCol(cTS)}${r}`,x.solde),{...st,bold:true});tot[cSo]+=x.solde;
+    cumul+=x.solde;
+    xc(ws,xlCol(cCu)+r,F(i?`${xlCol(cCu)}${r-1}+${xlCol(cSo)}${r}`:`${xlCol(cSo)}${r}`,cumul),{...st,bold:true});
+    r++;
+  });
+  const r2=Math.max(r1,r-1);
+  xm(ws,r,0,r,1,'TOTAL ANNUEL',{bold:true,fill:XC.or,border:true,h:'center'});
+  for(let k=cE;k<=cSo;k++){const X=xlCol(k);xc(ws,X+r,F(`SUM(${X}${r1}:${X}${r2})`,tot[k]),{num:true,bold:true,fill:XC.or,border:true,h:'right',size:9});}
+  xc(ws,xlCol(cCu)+r,F(`${xlCol(cCu)}${r2}`,cumul),{num:true,bold:true,fill:XC.or,border:true,h:'right',size:9});
+  ws.getRow(r).height=20;const rT=r;r++;
+  const TE=xlCol(cTE),TS=xlCol(cTS),SO_=xlCol(cSo);
+  xm(ws,r,0,r,L,F(`IF(AND(${SO_}${rT}=${TE}${rT}-${TS}${rT},${TE}${rT}=SUM(${xlCol(cE)}${rT}:${xlCol(cTE-1)}${rT})),"✔ Contrôle : totaux des lignes et des colonnes concordants","✘ Écart dans les totaux")`,
+    '✔ Contrôle : totaux des lignes et des colonnes concordants'),{italic:true,size:8,color:XC.vert,h:'right'});r+=2;
+  xm(ws,r,0,r,L,`Solde cumulé de l'exercice : ${montantEnLettres(cumul)} (${fmtF(cumul)}).`,{italic:true,size:9,wrap:true});ws.getRow(r).height=24;r++;
+  xm(ws,r,0,r,L,"Sorties = kola + tontine versée au bénéficiaire + crédits accordés + aides + dépenses diverses de l'AG.",{italic:true,size:8,color:'FF6B7280'});r+=2;
+  signatures(ws,ctx,r,n);
+  misePage(ws,`Synthèse annuelle ${ASSO.annee}`,true);
+};
+
+// ── Feuille « Synthèse membres » ──
+const feuilleSyntheseMembres=(wb,ctx,data)=>{
+  const ws=wb.addWorksheet('Synthèse membres',{views:[{showGridLines:false}]});
+  const n=7,L=n-1;
+  ws.columns=[{width:5},{width:34},{width:15},{width:14},{width:14},{width:14},{width:12}];
+  const liste=[...calcSynthese(data)].sort((a,b)=>String(a.membre).localeCompare(String(b.membre),'fr'));
+  let r=enTete(ws,ctx,n,`SYNTHÈSE PAR MEMBRE — EXERCICE ${ASSO.annee}`,`${liste.length} membres — montants en FCFA`,`Réf. : N° 101/FABAMA/SG/${ASSO.annee}`);
+  ['N°','Nom et prénom','Total cotisé','dont épargne','Tontine reçue','Emprunts','Présences'].forEach((h,k)=>
+    xc(ws,xlCol(k)+r,h,{bold:true,color:XC.blanc,fill:XC.vert,h:'center',border:true,wrap:true,size:9}));
+  ws.getRow(r).height=24;r++;
+  const r1=r,keys=['total_cotise','epargne','tontine','emprunts'],tot=[0,0,0,0];
+  liste.forEach((m,i)=>{
+    const z=i%2?XC.gris:null;
+    xc(ws,'A'+r,i+1,{h:'center',border:true,fill:z,size:9});
+    xc(ws,'B'+r,m.membre,{border:true,fill:z,size:9});
+    keys.forEach((k,j)=>{tot[j]+=m[k]||0;xc(ws,xlCol(2+j)+r,m[k]||0,{num:true,h:'right',border:true,fill:z,size:9,bold:j===0});});
+    xc(ws,'G'+r,m.reunions,{h:'center',border:true,fill:z,size:9});
+    r++;
+  });
+  const r2=Math.max(r1,r-1);
+  xm(ws,r,0,r,1,'TOTAL',{bold:true,fill:XC.or,border:true,h:'center'});
+  keys.forEach((k,j)=>{const X=xlCol(2+j);xc(ws,X+r,F(`SUM(${X}${r1}:${X}${r2})`,tot[j]),{num:true,bold:true,fill:XC.or,border:true,h:'right'});});
+  xc(ws,'G'+r,'',{fill:XC.or,border:true});r+=2;
+  xm(ws,r,0,r,L,"Total cotisé = somme de tous les versements de l'année (inscription, secours, épargne, loto, tontine, kola, timbres, remboursements, intérêts).",{italic:true,size:8,wrap:true,color:'FF6B7280'});
+  ws.getRow(r).height=22;r+=2;
+  signatures(ws,ctx,r,n);
+  misePage(ws,`Synthèse par membre ${ASSO.annee}`,false);
+};
+
+// ── Feuille « Membres » ──
+const feuilleMembres=(wb,ctx,liste)=>{
+  const ws=wb.addWorksheet('Membres',{views:[{showGridLines:false}]});
+  const n=5,L=n-1;
+  ws.columns=[{width:6},{width:36},{width:20},{width:22},{width:14}];
+  let r=enTete(ws,ctx,n,`LISTE DES MEMBRES — EXERCICE ${ASSO.annee}`,null,`Réf. : N° 102/FABAMA/SG/${ASSO.annee}`);
+  ['N°','Nom et prénom','Téléphone','Rôle','Statut'].forEach((h,k)=>xc(ws,xlCol(k)+r,h,{bold:true,color:XC.blanc,fill:XC.vert,h:'center',border:true,size:9}));
+  ws.getRow(r).height=20;r++;
+  const r1=r;
+  liste.forEach((m,i)=>{
+    const z=i%2?XC.gris:null;
+    [i+1,m.nom,m.telephone||'',m.role||'Membre',m.statut||''].forEach((v,k)=>xc(ws,xlCol(k)+r,v,{border:true,fill:z,size:9,h:k===0||k===4?'center':'left'}));
+    r++;
+  });
+  xm(ws,r,0,r,2,'EFFECTIF TOTAL',{bold:true,fill:XC.or,border:true,h:'center'});
+  xm(ws,r,3,r,L,F(`COUNTA(B${r1}:B${Math.max(r1,r-1)})&" membres"`,`${liste.length} membres`),{bold:true,fill:XC.or,border:true,h:'center'});
+  r+=2;
+  signatures(ws,ctx,r,n);
+  misePage(ws,`Liste des membres ${ASSO.annee}`,false);
+};
+
+// Infos d'une AG pour la synthèse (mêmes règles que calcBilans)
+const infoAG=(x,data,m)=>{
+  const reu=(data.reunions||[]).find(z=>z.mois===m)||{};
+  const cs=(data.cotisations||[]).filter(c=>c.mois===m),sum=k=>cs.reduce((a,c)=>a+Number(c[k]||0),0);
+  const t=(data.tontine||[]).find(z=>z.rang===m&&z.statut==='Reçu');
+  return {...x,mois:m,date:reu.date_reunion||'',vals:{kola:sum('frais_collation'),tontine:t?Number(t.pot||120000):0,credit:sum('emprunt'),aide:sum('aide'),divers:Number(reu.depenses_diverses)||0}};
+};
+
+// Construit le classeur. type : 'membres' | 'ag' | 'synthese'. Pur (sans DOM) → testable sous Node.
+const construireClasseur=(ExcelJS,logoB64,type,data,opts={})=>{
+  const wb=new ExcelJS.Workbook();
+  wb.creator='FABAMA — Secrétariat général';wb.company=ASSO.nom;wb.created=new Date();
+  const ctx={aujourdhui:opts.aujourdhui||todayISO(),bureau:ctxBureau(data),logoId:null};
+  if(logoB64)ctx.logoId=wb.addImage({base64:logoB64,extension:'png'});
+  if(type==='membres'){
+    feuilleMembres(wb,ctx,opts.liste||data.membres||[]);
+    return {wb,nom:`FABAMA_Membres_${ASSO.annee}.xlsx`};
+  }
+  if(type==='ag'){
+    const x=feuilleAG(wb,ctx,data,opts.mois);
+    wb.title=`Récapitulatif AG ${MOIS[opts.mois]} ${ASSO.annee}`;
+    return {wb,nom:`FABAMA_AG_${MOIS[opts.mois].normalize('NFD').replace(/[\u0300-\u036f]/g,'')}_${ASSO.annee}.xlsx`,info:x};
+  }
+  const ws=wb.addWorksheet('Synthèse annuelle',{views:[{showGridLines:false}]});
+  feuilleSyntheseMembres(wb,ctx,data);
+  const mois=[...new Set((data.cotisations||[]).map(c=>c.mois))].sort((a,b)=>a-b);
+  const infos=mois.map(m=>infoAG(feuilleAG(wb,ctx,data,m),data,m));
+  remplirSyntheseAnnuelle(ws,ctx,infos);
+  wb.title=`Synthèse FABAMA ${ASSO.annee}`;
+  return {wb,nom:`FABAMA_Synthese_${ASSO.annee}.xlsx`,infos};
+};
+
+// ── Côté navigateur : chargement à la demande d'ExcelJS + logo, puis téléchargement ──
+let _exceljsP=null;
+const chargerExcelJS=()=>{
+  if(window.ExcelJS)return Promise.resolve(window.ExcelJS);
+  if(!_exceljsP)_exceljsP=new Promise((ok,ko)=>{
+    const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+    s.onload=()=>window.ExcelJS?ok(window.ExcelJS):ko(new Error('module Excel indisponible'));
+    s.onerror=()=>{_exceljsP=null;ko(new Error('impossible de charger le module Excel (vérifie la connexion)'));};
+    document.head.appendChild(s);
+  });
+  return _exceljsP;
+};
+const chargerLogoB64=()=>fetch('/assets/logo-officiel.png').then(r=>r.ok?r.arrayBuffer():null).then(b=>{
+  if(!b)return null;const u=new Uint8Array(b);let s='';
+  for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));
+  return btoa(s);
+}).catch(()=>null);
+const exporterExcel=async(type,data,opts={})=>{
+  const [ExcelJS,logo]=await Promise.all([chargerExcelJS(),chargerLogoB64()]);
+  const {wb,nom}=construireClasseur(ExcelJS,logo,type,data,opts);
+  const buf=await wb.xlsx.writeBuffer();
+  const url=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+  const a=document.createElement('a');a.href=url;a.download=nom;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),5000);
+};
+// ══ EXPORTS EXCEL OFFICIELS — fin ══
+// Bouton d'export : état « en cours » + message d'erreur lisible
+function useExportExcel(){
+  const [enCours,setEnCours]=useState(false);
+  const lancer=async(type,data,opts)=>{
+    if(enCours)return;setEnCours(true);
+    try{await exporterExcel(type,data,opts);}
+    catch(e){console.error(e);window.alert('Export Excel impossible : '+(e&&e.message||e));}
+    finally{setEnCours(false);}
+  };
+  return [enCours,lancer];
+}
 const sansAccent=(s)=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'');
 const MOIS_COURT=['','Janv','Févr','Mars','Avr','Mai','Juin','Juil','Août','Sept','Oct','Nov','Déc'];
 
@@ -480,13 +862,14 @@ function TabMembres({data,role}){
   const membres=data.membres||[];
   const [search,setSearch]=useState('');
   const filtres=membres.filter(m=>sansAccent(m.nom).includes(sansAccent(search)));
-  const exportCSV=()=>downloadCSV('fabama_membres.csv',[['N°','Nom','Téléphone','Rôle','Statut'],...filtres.map((m,i)=>[i+1,m.nom,m.telephone||'',m.role||'Membre',m.statut||''])]);
+  const [xlEnCours,lancerXL]=useExportExcel();
+  const exportXL=()=>lancerXL('membres',data,{liste:filtres});
   const BUREAU=['Président','Trésorière','Trésorier','Secrétaire général'];
   return(
     <div className="tab-content">
       <div className="toolbar">
         <label className="search"><Icon n="search" size="sm"/><input placeholder="Rechercher un membre" value={search} onChange={e=>setSearch(e.target.value)} aria-label="Rechercher un membre"/></label>
-        <button className="icon-btn" onClick={exportCSV} title="Exporter en CSV" aria-label="Exporter la liste en CSV"><Icon n="download"/></button>
+        <button className="icon-btn" onClick={exportXL} disabled={xlEnCours} title="Exporter en Excel (document officiel)" aria-label="Exporter la liste en Excel"><Icon n="download"/></button>
       </div>
       <div className="list-meta">{filtres.length} membre{filtres.length>1?'s':''}{search?` sur ${membres.length}`:''}</div>
       {filtres.length===0
@@ -736,8 +1119,8 @@ function TabDetailAG({data,onSaved}){
     });
     setRows(loaded);setOuvert(-1);setMode('saisir');
   };
-  const exportCSV=()=>downloadCSV(`fabama_ag_${MOIS[moisSel]}.csv`,[['Membre','Épargne','Loto','Tontine','Remb.','Intérêts','Emprunt','Aide','Kola','Total'],
-    ...cotsMonth.map(c=>[c.membre_nom,c.epargne||0,c.loto||0,c.tontine_versee||0,c.remboursement||0,c.interets||0,c.emprunt||0,c.aide||0,c.frais_collation||0,c.total||0])]);
+  const [xlEnCours,lancerXL]=useExportExcel();
+  const exportXL=()=>lancerXL('ag',data,{mois:moisSel});
   const detail=(c)=>CHAMPS_ENTREES.filter(([k])=>c[k]>0).map(([k,l])=>`${l} ${fmt(c[k])}`).join(' · ');
 
   return(
@@ -746,7 +1129,7 @@ function TabDetailAG({data,onSaved}){
         <select className="select" style={{flex:1}} value={moisSel} onChange={e=>{setMoisSel(Number(e.target.value));setMode('voir');setSaveMsg('');}} aria-label="Mois de l'AG">
           {MOIS.slice(1).map((m,i)=><option key={i} value={i+1}>AG {m} 2026</option>)}
         </select>
-        <button className="icon-btn" onClick={exportCSV} title="Exporter en CSV" aria-label="Exporter en CSV" disabled={!cotsMonth.length}><Icon n="download"/></button>
+        <button className="icon-btn" onClick={exportXL} title="Exporter le récapitulatif en Excel" aria-label="Exporter le récapitulatif de l'AG en Excel" disabled={!cotsMonth.length||xlEnCours}><Icon n="download"/></button>
       </div>
       <div className="segmented full" style={{marginBottom:16}}>
         <button className={mode==='voir'?'on':''} onClick={()=>setMode('voir')}><Icon n="eye" size="sm"/>Consulter</button>
@@ -828,7 +1211,8 @@ function TabSynthese({data}){
   const liste=[...calcSynthese(data)].sort((a,b)=>b.total_cotise-a.total_cotise);
   const totalCotise=liste.reduce((s,m)=>s+(m.total_cotise||0),0);
   const totalEpargne=liste.reduce((s,m)=>s+(m.epargne||0),0);
-  const exportCSV=()=>downloadCSV('fabama_synthese.csv',[['Membre','Total cotisé','Épargne','Tontine','Emprunts','Réunions'],...liste.map(m=>[m.membre,m.total_cotise,m.epargne,m.tontine,m.emprunts,m.reunions])]);
+  const [xlEnCours,lancerXL]=useExportExcel();
+  const exportXL=()=>lancerXL('synthese',data);
   const max=Math.max(1,...liste.map(m=>m.total_cotise||0));
   return(
     <div className="tab-content">
@@ -836,7 +1220,7 @@ function TabSynthese({data}){
         <Stat label="Total cotisé" value={fmt(totalCotise)} unit="F" tone="brand" icon="up"/>
         <Stat label="dont épargne" value={fmt(totalEpargne)} unit="F" icon="wallet"/>
       </div>
-      <div className="sec"><h2>{liste.length} membres · par total cotisé</h2><button className="section-link" onClick={exportCSV} style={{display:'flex',alignItems:'center',gap:4}}><Icon n="download" size="sm"/>CSV</button></div>
+      <div className="sec"><h2>{liste.length} membres · par total cotisé</h2><button className="section-link" onClick={exportXL} disabled={xlEnCours||!liste.length} title="Synthèse annuelle + synthèse membres + récapitulatif de chaque AG" style={{display:'flex',alignItems:'center',gap:4}}><Icon n="download" size="sm"/>{xlEnCours?'Export…':'Excel'}</button></div>
       {liste.length===0?<Empty icon="chart" title="Pas encore de données" text="La synthèse se calcule à partir des cotisations saisies."/>:
       <div className="list">
         {liste.map((m,i)=>{
@@ -1199,7 +1583,7 @@ function App(){
         supaFetch('/rest/v1/reunions?select=*&annee=eq.2026&order=mois.asc').catch(()=>null),
         supaFetch('/rest/v1/tontine?select=*&annee=eq.2026&order=rang.asc').catch(()=>null),
         supaFetch('/rest/v1/prets?select=*&annee=eq.2026').catch(()=>null),
-        supaFetch('/rest/v1/cotisations?select=mois,epargne,loto,tontine_versee,remboursement,interets,emprunt,aide,frais_collation,total,membres(nom)&annee=eq.2026&order=mois.asc').catch(()=>null),
+        supaFetch('/rest/v1/cotisations?select=mois,inscription,secours,timbres,epargne,loto,tontine_versee,remboursement,interets,emprunt,aide,frais_collation,total,membres(nom)&annee=eq.2026&order=mois.asc').catch(()=>null),
         supaFetch('/rest/v1/reports_impayes?select=*').catch(()=>null),
         supaFetch('/rest/v1/calendrier_reception?select=*&annee=eq.2026&order=mois.asc').catch(()=>null),
       ]);
