@@ -128,7 +128,7 @@ const calcBilans=(data={})=>{
     const sum=k=>cs.reduce((s,c)=>s+(c[k]||0),0);
     const t=tontine.find(x=>x.rang===m&&x.statut==='Reçu');
     const r=reunions.find(x=>x.mois===m);
-    const e=sum('total'),so=sum('emprunt')+sum('aide')+sum('frais_collation')+(t?(t.pot||120000):0)+(r?.depenses_diverses||0);
+    const e=sum('total')+(r?.recettes_diverses||0),so=sum('emprunt')+sum('aide')+sum('frais_collation')+(t?(t.pot||120000):0)+(r?.depenses_diverses||0);
     out.push({mois:m,date:r?.date_reunion||'',entrees:e,sorties:so,solde:e-so,beneficiaire:t?.beneficiaire_nom||''});
   }
   return out;
@@ -413,11 +413,14 @@ const feuilleAG=(wb,ctx,data,m)=>{
   th(1,1,'ENTRÉES');th(2,3,'Montant');th(SL[0],SL[1],'SORTIES');th(SA[0],SA[1],'Montant');r++;
   const kolaX=xlCol(2+AG_COLS.findIndex(c=>c[0]==='frais_collation'));
   const entrees=AG_COLS.map(([k,l],j)=>[l,F(`${xlCol(j+2)}${rT}`,sums[k])]);
+  const recDiv=Number(reu.recettes_diverses)||0;
+  if(recDiv>0)entrees.push([reu.libelle_recettes||'Recettes diverses',recDiv]);
+  const totB=totE+recDiv;
   const sorties=[['kola',"Kola (collation de l'AG)",F(`${kolaX}${rT}`,sums.frais_collation)]];
   if(t)sorties.push(['tontine',`Tontine versée — ${t.beneficiaire_nom}`,Number(t.pot||120000)]);
   cs.filter(c=>c.emprunt>0).forEach(c=>sorties.push(['credit',`Crédit accordé — ${c.membre_nom}`,Number(c.emprunt)]));
   cs.filter(c=>c.aide>0).forEach(c=>sorties.push(['aide',`Aide — ${c.membre_nom}`,Number(c.aide)]));
-  if(Number(reu.depenses_diverses)>0)sorties.push(['divers','Dépenses diverses',Number(reu.depenses_diverses)]);
+  if(Number(reu.depenses_diverses)>0)sorties.push(['divers',reu.libelle_depenses||'Dépenses diverses',Number(reu.depenses_diverses)]);
   const cat={kola:[],tontine:[],credit:[],aide:[],divers:[]};
   const b1=r,nb=Math.max(entrees.length,sorties.length);
   for(let i=0;i<nb;i++){
@@ -432,11 +435,12 @@ const feuilleAG=(wb,ctx,data,m)=>{
   }
   const b2=r-1,totS=sorties.reduce((a,s)=>a+(typeof s[2]==='object'?s[2].result:s[2]),0);
   xc(ws,'B'+r,'TOTAL ENTRÉES',{bold:true,fill:XC.or,border:true});
-  xm(ws,r,2,r,3,F(`SUM(C${b1}:C${b2})`,totE),{num:true,bold:true,fill:XC.or,border:true,h:'right'});
+  const recRef=recDiv>0?`C${b1+AG_COLS.length}`:null;
+  xm(ws,r,2,r,3,F(`SUM(C${b1}:C${b2})`,totB),{num:true,bold:true,fill:XC.or,border:true,h:'right'});
   xm(ws,r,SL[0],r,SL[1],'TOTAL SORTIES',{bold:true,fill:XC.or,border:true});
   xm(ws,r,SA[0],r,SA[1],F(`SUM(${sA}${b1}:${sA}${b2})`,totS),{num:true,bold:true,fill:XC.or,border:true,h:'right'});
   const rTot=r;r+=2;
-  const solde=totE-totS;
+  const solde=totB-totS;
   xm(ws,r,1,r,SL[1],'SOLDE DU MOIS (Total entrées − Total sorties)',{bold:true,color:XC.blanc,fill:XC.vert,border:true,size:11});
   xm(ws,r,SA[0],r,SA[1],F(`C${rTot}-${sA}${rTot}`,solde),{num:true,bold:true,color:XC.blanc,fill:XC.vert,border:true,h:'right',size:11});
   ws.getRow(r).height=22;const rSolde=r;r++;
@@ -449,7 +453,7 @@ const feuilleAG=(wb,ctx,data,m)=>{
   xm(ws,r,0,r+2,L,obs||'',{size:9,wrap:true,border:true});r+=4;
   r=signatures(ws,ctx,r,n);
   misePage(ws,`Récapitulatif AG — ${MOIS[m]} ${ASSO.annee}`,true);
-  return {nom:ws.name,rT,totE,totS,solde,sums,cat,
+  return {nom:ws.name,rT,totE:totB,totS,solde,sums,cat,recDiv,recRef,
     ref:k=>`'${ws.name}'!${xlCol(2+AG_COLS.findIndex(c=>c[0]===k))}${rT}`,
     soldeRef:`'${ws.name}'!${sA}${rSolde}`};
 };
@@ -457,15 +461,15 @@ const feuilleAG=(wb,ctx,data,m)=>{
 // ── Feuille « Synthèse annuelle » : une ligne par AG, liée aux feuilles AG par formules ──
 const remplirSyntheseAnnuelle=(ws,ctx,infos)=>{
   const SO=[['kola','Kola'],['tontine','Tontine versée'],['credit','Crédits'],['aide','Aides'],['divers','Dépenses diverses']];
-  const n=2+AG_COLS.length+1+SO.length+1+2,L=n-1;
-  const cE=2,cTE=cE+AG_COLS.length,cS=cTE+1,cTS=cS+SO.length,cSo=cTS+1,cCu=cSo+1;
-  ws.columns=[{width:12},{width:11},...AG_COLS.map(()=>({width:10.5})),{width:13},...SO.map(()=>({width:10.5})),{width:13},{width:12},{width:13}];
+  const n=2+AG_COLS.length+2+SO.length+1+2,L=n-1;
+  const cE=2,cRD=cE+AG_COLS.length,cTE=cRD+1,cS=cTE+1,cTS=cS+SO.length,cSo=cTS+1,cCu=cSo+1;
+  ws.columns=[{width:12},{width:11},...AG_COLS.map(()=>({width:10.5})),{width:10.5},{width:13},...SO.map(()=>({width:10.5})),{width:13},{width:12},{width:13}];
   let r=enTete(ws,ctx,n,`SYNTHÈSE ANNUELLE DES ASSEMBLÉES GÉNÉRALES — EXERCICE ${ASSO.annee}`,
     `${infos.length} assemblée${infos.length>1?'s':''} générale${infos.length>1?'s':''} récapitulée${infos.length>1?'s':''} — montants en FCFA — chaque ligne renvoie à la feuille de l'AG`,
     `Réf. : N° 100/FABAMA/SG/${ASSO.annee}`);
   const g=(c1,c2,v,f)=>xm(ws,r,c1,r,c2,v,{bold:true,color:XC.blanc,fill:f,h:'center',border:true,size:9});
   g(0,1,'',XC.vert);g(cE,cTE,'ENTRÉES',XC.vert);g(cS,cTS,'SORTIES',XC.vert);g(cSo,cCu,'RÉSULTAT',XC.vert);r++;
-  ['Mois','Date AG',...AG_COLS.map(c=>c[1]),'TOTAL ENTRÉES',...SO.map(s=>s[1]),'TOTAL SORTIES','SOLDE','SOLDE CUMULÉ'].forEach((h,k)=>
+  ['Mois','Date AG',...AG_COLS.map(c=>c[1]),'Recettes diverses','TOTAL ENTRÉES',...SO.map(s=>s[1]),'TOTAL SORTIES','SOLDE','SOLDE CUMULÉ'].forEach((h,k)=>
     xc(ws,xlCol(k)+r,h,{bold:true,color:XC.blanc,fill:XC.vert,h:'center',border:true,wrap:true,size:9}));
   ws.getRow(r).height=28;r++;
   const r1=r;let cumul=0;
@@ -475,6 +479,7 @@ const remplirSyntheseAnnuelle=(ws,ctx,infos)=>{
     xc(ws,'A'+r,MOIS[x.mois],{border:true,fill:z,size:9,bold:true});
     xc(ws,'B'+r,x.date?fmtDateFR(x.date):'',{border:true,fill:z,size:9,h:'center'});
     AG_COLS.forEach(([k],j)=>{xc(ws,xlCol(cE+j)+r,F(x.ref(k),x.sums[k]),st);tot[cE+j]+=x.sums[k];});
+    xc(ws,xlCol(cRD)+r,x.recRef?F(`'${x.nom}'!${x.recRef}`,x.recDiv):0,st);tot[cRD]+=x.recDiv||0;
     xc(ws,xlCol(cTE)+r,F(`SUM(${xlCol(cE)}${r}:${xlCol(cTE-1)}${r})`,x.totE),{...st,bold:true,fill:XC.orClair});tot[cTE]+=x.totE;
     SO.forEach(([k],j)=>{
       const refs=x.cat[k],v=x.vals[k];tot[cS+j]+=v;
@@ -495,7 +500,7 @@ const remplirSyntheseAnnuelle=(ws,ctx,infos)=>{
   xm(ws,r,0,r,L,F(`IF(AND(${SO_}${rT}=${TE}${rT}-${TS}${rT},${TE}${rT}=SUM(${xlCol(cE)}${rT}:${xlCol(cTE-1)}${rT})),"✔ Contrôle : totaux des lignes et des colonnes concordants","✘ Écart dans les totaux")`,
     '✔ Contrôle : totaux des lignes et des colonnes concordants'),{italic:true,size:8,color:XC.vert,h:'right'});r+=2;
   xm(ws,r,0,r,L,`Solde cumulé de l'exercice : ${montantEnLettres(cumul)} (${fmtF(cumul)}).`,{italic:true,size:9,wrap:true});ws.getRow(r).height=24;r++;
-  xm(ws,r,0,r,L,"Sorties = kola + tontine versée au bénéficiaire + crédits accordés + aides + dépenses diverses de l'AG.",{italic:true,size:8,color:'FF6B7280'});r+=2;
+  xm(ws,r,0,r,L,"Entrées = versements des membres + recettes diverses (ex. surplus loto). Sorties = kola + tontine versée au bénéficiaire + crédits accordés + aides + dépenses diverses de l'AG.",{italic:true,size:8,color:'FF6B7280'});r+=2;
   signatures(ws,ctx,r,n);
   misePage(ws,`Synthèse annuelle ${ASSO.annee}`,true);
 };
@@ -1119,8 +1124,10 @@ function TabDetailAG({data,onSaved}){
   };
 
   const cotsMonth=cotisations.filter(c=>c.mois===moisSel);
-  const entreesMois=cotsMonth.reduce((s,c)=>s+(c.total||0),0);
-  const sortiesMois=cotsMonth.reduce((s,c)=>s+(c.emprunt||0)+(c.aide||0),0);
+  const reuMois=(data.reunions||[]).find(z=>z.mois===moisSel)||{};
+  const recDivMois=Number(reuMois.recettes_diverses)||0,depDivMois=Number(reuMois.depenses_diverses)||0;
+  const entreesMois=cotsMonth.reduce((s,c)=>s+(c.total||0),0)+recDivMois;
+  const sortiesMois=cotsMonth.reduce((s,c)=>s+(c.emprunt||0)+(c.aide||0),0)+depDivMois;
 
   const passerEnSaisie=()=>{
     const loaded=MEMBRES_LISTE.map(nom=>{
@@ -1152,8 +1159,12 @@ function TabDetailAG({data,onSaved}){
           :<>
             <div className="stats">
               <Stat label="Entrées" value={fmt(entreesMois)} unit="F" tone="brand" icon="up"/>
-              <Stat label="Emprunts + aides" value={fmt(sortiesMois)} unit="F" tone="danger" icon="dn"/>
+              <Stat label={depDivMois?'Emprunts, aides, divers':'Emprunts + aides'} value={fmt(sortiesMois)} unit="F" tone="danger" icon="dn"/>
             </div>
+            {(recDivMois>0||depDivMois>0)&&<div className="list" style={{marginBottom:12}}>
+              {recDivMois>0&&<div className="row"><div className="row-main"><div className="row-title">{reuMois.libelle_recettes||'Recettes diverses'}</div><div className="row-sub">Entrée hors cotisations</div></div><Amt v={recDivMois} tone="pos"/></div>}
+              {depDivMois>0&&<div className="row"><div className="row-main"><div className="row-title">{reuMois.libelle_depenses||'Dépenses diverses'}</div><div className="row-sub">Sortie de caisse</div></div><Amt v={depDivMois} tone="neg"/></div>}
+            </div>}
             <div className="list-meta">{cotsMonth.length} membre{cotsMonth.length>1?'s ont':' a'} cotisé · du plus grand au plus petit montant</div>
             <div className="list">
               {[...cotsMonth].sort((a,b)=>(b.total||0)-(a.total||0)).map((c,i)=>(
