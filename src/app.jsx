@@ -299,9 +299,19 @@ const enTete=(ws,ctx,n,titre,sousTitre,ref)=>{
   xm(ws,7,0,7,L,titre,{size:13,bold:true,color:XC.blanc,fill:XC.vert,h:'center'});ws.getRow(7).height=24;
   let r=8;
   if(sousTitre){xm(ws,8,0,8,L,sousTitre,{size:9,bold:true,fill:XC.orClair,h:'center',wrap:true});ws.getRow(8).height=22;r=9;}
-  if(ctx.logoId!=null)ws.addImage(ctx.logoId,{tl:{col:0.08,row:0.1},ext:{width:80,height:80}});
+  if(ctx.logoId!=null)(ctx.feuillesLogo=ctx.feuillesLogo||[]).push([ws,n]);
   return r+1;
 };
+// Logos à gauche et à droite de l'en-tête, en miroir. Posés en fin de construction, sur les largeurs de colonnes définitives.
+const LOGO_PX=80,EMU_PX=9525;
+const poserLogos=ctx=>(ctx.feuillesLogo||[]).forEach(([ws,n])=>{
+  const px=Array.from({length:n},(_,k)=>Math.round((ws.getColumn(k+1).width||10)*7+5));
+  const marge=6,total=px.reduce((a,b)=>a+b,0);
+  let x=total-marge-LOGO_PX,c=0;while(c<n-1&&x>=px[c]){x-=px[c];c++;}
+  const ext={width:LOGO_PX,height:LOGO_PX},haut=2*EMU_PX;
+  ws.addImage(ctx.logoId,{tl:{nativeCol:0,nativeColOff:marge*EMU_PX,nativeRow:0,nativeRowOff:haut},ext,editAs:'oneCell'});
+  ws.addImage(ctx.logoId,{tl:{nativeCol:c,nativeColOff:Math.max(0,x)*EMU_PX,nativeRow:0,nativeRowOff:haut},ext,editAs:'oneCell'});
+});
 
 // 3 blocs de signature symétriques par rapport au centre de la page, d'après les largeurs réelles des colonnes.
 // Élargit au besoin (≤ 4) la colonne la plus large et la dernière pour une symétrie exacte.
@@ -555,11 +565,11 @@ const construireClasseur=(ExcelJS,logoB64,type,data,opts={})=>{
   const ctx={aujourdhui:opts.aujourdhui||todayISO(),bureau:ctxBureau(data),logoId:null};
   if(logoB64)ctx.logoId=wb.addImage({base64:logoB64,extension:'png'});
   if(type==='membres'){
-    feuilleMembres(wb,ctx,opts.liste||data.membres||[]);
+    feuilleMembres(wb,ctx,opts.liste||data.membres||[]);poserLogos(ctx);
     return {wb,nom:`FABAMA_Membres_${ASSO.annee}.xlsx`};
   }
   if(type==='ag'){
-    const x=feuilleAG(wb,ctx,data,opts.mois);
+    const x=feuilleAG(wb,ctx,data,opts.mois);poserLogos(ctx);
     wb.title=`Récapitulatif AG ${MOIS[opts.mois]} ${ASSO.annee}`;
     return {wb,nom:`FABAMA_AG_${MOIS[opts.mois].normalize('NFD').replace(/[\u0300-\u036f]/g,'')}_${ASSO.annee}.xlsx`,info:x};
   }
@@ -567,7 +577,7 @@ const construireClasseur=(ExcelJS,logoB64,type,data,opts={})=>{
   feuilleSyntheseMembres(wb,ctx,data);
   const mois=[...new Set((data.cotisations||[]).map(c=>c.mois))].sort((a,b)=>a-b);
   const infos=mois.map(m=>infoAG(feuilleAG(wb,ctx,data,m),data,m));
-  remplirSyntheseAnnuelle(ws,ctx,infos);
+  remplirSyntheseAnnuelle(ws,ctx,infos);poserLogos(ctx);
   wb.title=`Synthèse FABAMA ${ASSO.annee}`;
   return {wb,nom:`FABAMA_Synthese_${ASSO.annee}.xlsx`,infos};
 };
