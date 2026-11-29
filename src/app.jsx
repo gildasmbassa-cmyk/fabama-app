@@ -647,8 +647,11 @@ const statutCompte=()=>supaFetch('/rest/v1/rpc/statut_compte',{method:'POST',bod
 
 function Login({onLogin,message}){
   const [espace,setEspace]=useState(null);   // choix sur l'écran d'accueil
-  const [etape,setEtape]=useState('choix');  // 'choix' | 'membre' | 'bureau'
+  const [etape,setEtape]=useState('choix');  // 'choix' | 'membre' | 'bureau' | 'nouveau' (1re connexion)
   const [code,setCode]=useState('');
+  const [noms,setNoms]=useState(null);       // membres actifs (nom + ID) pour la liste de connexion
+  const [profilTmp,setProfilTmp]=useState(null);
+  const [n1,setN1]=useState(''),[n2,setN2]=useState('');
   const [role,setRole]=useState('');
   const [pass,setPass]=useState('');
   const [showPass,setShowPass]=useState(false);
@@ -657,7 +660,10 @@ function Login({onLogin,message}){
   const [ok,setOk]=useState(false);
   const firstRef=useRef(null);
   useEffect(()=>{setErr(message||'')},[message]);
-  useEffect(()=>{if(etape!=='choix'&&firstRef.current)firstRef.current.focus()},[etape]);
+  useEffect(()=>{if(etape!=='choix'&&firstRef.current)firstRef.current.focus()},[etape,noms]);
+  const chargerNoms=()=>{setNoms(null);supaFetch('/rest/v1/rpc/membres_connexion',{method:'POST',body:'{}'})
+    .then(d=>setNoms(Array.isArray(d)?d:[])).catch(()=>{setNoms([]);setErr('Liste des membres indisponible. Vérifiez votre accès internet puis réessayez.');});};
+  useEffect(()=>{if(etape==='membre'&&!noms)chargerNoms();},[etape]);
 
   const ouvrir=()=>{if(!espace)return;setErr('');setPass('');setShowPass(false);setEtape(espace);};
   const retour=()=>{setErr('');setPass('');setEtape('choix');};
@@ -670,6 +676,7 @@ function Login({onLogin,message}){
     let email;
     if(etape==='membre'){
       const c=normCode(code);
+      if(!c){setErr('Sélectionnez votre nom dans la liste.');return;}
       if(!/^FBM\d{3}$/.test(c)||!pass){setErr(MSG_IDENTIFIANTS);return;}
       email=c.toLowerCase()+'@membres.fabama.cm';
     }else{
@@ -687,12 +694,27 @@ function Login({onLogin,message}){
     if(etape==='membre'){
       if(!p||p.type!=='membre')return echec(MSG_IDENTIFIANTS);
       if(p.statut!=='actif')return echec(MSG_INACTIF);
+      if(p.mdp_provisoire){setProfilTmp(p);setPass('');setShowPass(false);setLoading(false);setEtape('nouveau');return;}
     }else{
       if(!p||p.type!=='bureau'||p.role!==role)return echec(MSG_IDENTIFIANTS);
     }
     setOk(true);
     setTimeout(()=>onLogin(p),380);
   };
+
+  // 1re connexion : le mot de passe remis par le SG doit être remplacé avant d'entrer
+  const changerMdp=async(e)=>{
+    e&&e.preventDefault();if(loading)return;setErr('');
+    if(n1.length<8)return setErr('Le nouveau mot de passe doit contenir au moins 8 caractères.');
+    if(n1!==n2)return setErr('Les deux mots de passe ne correspondent pas.');
+    setLoading(true);
+    try{
+      await supaFetch('/auth/v1/user',{method:'PUT',body:JSON.stringify({password:n1})});
+      await supaFetch('/rest/v1/rpc/confirmer_nouveau_mdp',{method:'POST',body:'{}'});
+    }catch(ex){setLoading(false);return setErr(/same|different/i.test(ex.message||'')?'Choisissez un mot de passe différent de celui remis par le Bureau.':'Enregistrement impossible. Vérifiez votre accès internet puis réessayez.');}
+    setOk(true);setTimeout(()=>onLogin({...profilTmp,mdp_provisoire:false}),380);
+  };
+  const annulerNouveau=()=>{supa.auth.signOut();setN1('');setN2('');setProfilTmp(null);setErr('');setEtape('membre');};
 
   const carte=(id,icon,titre,texte)=>(
     <button type="button" id={'lg-c-'+id} role="radio" aria-checked={espace===id} tabIndex={espace&&espace!==id?-1:0} className={`lg-choice${espace===id?' on':''}`}
@@ -738,7 +760,35 @@ function Login({onLogin,message}){
           </>
         )}
 
-        {etape!=='choix'&&(
+        {etape==='nouveau'&&(
+          <form onSubmit={changerMdp} noValidate>
+            <button type="button" className="lg-back" onClick={annulerNouveau}><Icon n="left" size="sm"/>Retour</button>
+            <div className="lg-head">
+              <span className="lg-head-ico"><Icon n="lock"/></span>
+              <h2>Choisissez votre mot de passe</h2>
+              <p>Bienvenue {profilTmp?.nom}. Pour votre sécurité, remplacez le mot de passe remis par le Bureau.</p>
+            </div>
+            <div className="lg-field">
+              <label htmlFor="lg-n1">Nouveau mot de passe</label>
+              <div className="lg-input"><Icon n="lock" size="sm"/>
+                <input id="lg-n1" ref={firstRef} type={showPass?'text':'password'} value={n1} onChange={e=>setN1(e.target.value)} placeholder="8 caractères minimum" autoComplete="new-password"/>
+                <button type="button" className="lg-eye" onClick={()=>setShowPass(!showPass)} aria-label={showPass?'Masquer le mot de passe':'Afficher le mot de passe'} aria-pressed={showPass}><Icon n={showPass?'eyeoff':'eye'} size="sm"/></button>
+              </div>
+            </div>
+            <div className="lg-field">
+              <label htmlFor="lg-n2">Confirmer le mot de passe</label>
+              <div className="lg-input"><Icon n="lock" size="sm"/>
+                <input id="lg-n2" type={showPass?'text':'password'} value={n2} onChange={e=>setN2(e.target.value)} placeholder="Retapez le mot de passe" autoComplete="new-password"/>
+              </div>
+            </div>
+            <button type="submit" className="lg-btn" disabled={loading}>
+              {loading?<><span className="lg-spin" aria-hidden="true"/>Enregistrement…</>:<>Enregistrer et continuer <span aria-hidden="true">→</span></>}
+            </button>
+            {err&&<div className="lg-error" role="alert"><Icon n="alert" size="sm"/><span>{err}</span></div>}
+          </form>
+        )}
+
+        {(etape==='membre'||etape==='bureau')&&(
           <form onSubmit={submit} noValidate>
             <button type="button" className="lg-back" onClick={retour}><Icon n="left" size="sm"/>Retour</button>
             <div className="lg-head">
@@ -748,12 +798,15 @@ function Login({onLogin,message}){
             </div>
             {etape==='membre'?(
               <div className="lg-field">
-                <label htmlFor="lg-code">ID membre</label>
+                <label htmlFor="lg-code">Nom du membre</label>
                 <div className="lg-input">
                   <Icon n="user" size="sm"/>
-                  <input id="lg-code" ref={firstRef} value={code} onChange={e=>setCode(e.target.value)} placeholder="Ex. : FBM001"
-                    autoCapitalize="characters" autoComplete="username" spellCheck={false}/>
+                  <select id="lg-code" ref={firstRef} value={code} onChange={e=>setCode(e.target.value)} disabled={!noms} autoComplete="username">
+                    <option value="">{noms?'Sélectionnez votre nom':'Chargement de la liste…'}</option>
+                    {(noms||[]).map(m=><option key={m.code} value={m.code}>{m.nom}</option>)}
+                  </select>
                 </div>
+                {noms&&noms.length===0&&<button type="button" className="lg-back" style={{margin:'6px 0 0'}} onClick={()=>{setErr('');chargerNoms();}}>Recharger la liste</button>}
               </div>
             ):(
               <div className="lg-field">
@@ -772,7 +825,7 @@ function Login({onLogin,message}){
               {loading?<><span className="lg-spin" aria-hidden="true"/>Connexion…</>:<>Se connecter <span aria-hidden="true">→</span></>}
             </button>
             {err&&<div className="lg-error" role="alert"><Icon n="alert" size="sm"/><span>{err}</span></div>}
-            {etape==='membre'&&<p className="lg-help">Identifiant ou mot de passe oublié ? Contactez le Secrétaire général.</p>}
+            {etape==='membre'&&<p className="lg-help">Mot de passe oublié ? Contactez le Secrétaire général.</p>}
           </form>
         )}
       </main>
