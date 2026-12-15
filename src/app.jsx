@@ -1770,13 +1770,13 @@ function DocSituation({moi,d,sit}){
         <tr><td>Impayés des années précédentes</td><td className="n">{fmt(sit.impayes)} F</td></tr>
       </tbody></table>
       <h3>Cotisations par AG</h3>
-      {c.length?<table className="pdoc-t pdoc-grid"><thead><tr><th>Mois</th>{COTI_VERSE.map(([k,l])=><th key={k} className="n">{l}</th>)}<th className="n">Total</th></tr></thead>
+      {c.length?<div className="pdoc-scroll"><table className="pdoc-t pdoc-grid"><thead><tr><th>Mois</th>{COTI_VERSE.map(([k,l])=><th key={k} className="n">{l}</th>)}<th className="n">Total</th></tr></thead>
         <tbody>{c.map(x=><tr key={x.mois}><td>{MOIS[x.mois]}</td>{COTI_VERSE.map(([k])=><td key={k} className="n">{x[k]?fmt(x[k]):''}</td>)}<td className="n"><b>{fmt(x.total)}</b></td></tr>)}
-        <tr className="tot"><td>Total</td>{COTI_VERSE.map(([k])=><td key={k} className="n">{fmt(c.reduce((s,x)=>s+(x[k]||0),0))}</td>)}<td className="n">{fmt(sit.verse)}</td></tr></tbody></table>
+        <tr className="tot"><td>Total</td>{COTI_VERSE.map(([k])=><td key={k} className="n">{fmt(c.reduce((s,x)=>s+(x[k]||0),0))}</td>)}<td className="n">{fmt(sit.verse)}</td></tr></tbody></table></div>
         :<p>Aucune cotisation enregistrée.</p>}
       <h3>Prêts</h3>
-      {sit.prets.length?<table className="pdoc-t"><thead><tr><th>Crédit</th><th>Mois</th><th>Échéance</th><th className="n">Capital</th><th className="n">Remboursé</th><th className="n">Reste dû</th><th>Statut</th></tr></thead>
-        <tbody>{sit.prets.map((p,i)=><tr key={i}><td>{p.type_credit}</td><td>{MOIS[p.mois_emprunt]||''}</td><td>{MOIS[p.mois_limite]||''}</td><td className="n">{fmt(p.capital)}</td><td className="n">{fmt(p.montant_rembourse||0)}</td><td className="n">{fmt(p.total_du)}</td><td>{p.statut==='solde'?'Soldé':p.statut==='retard'?'En retard':'En cours'}</td></tr>)}</tbody></table>
+      {sit.prets.length?<div className="pdoc-scroll"><table className="pdoc-t"><thead><tr><th>Crédit</th><th>Mois</th><th>Échéance</th><th className="n">Capital</th><th className="n">Remboursé</th><th className="n">Reste dû</th><th>Statut</th></tr></thead>
+        <tbody>{sit.prets.map((p,i)=><tr key={i}><td>{p.type_credit}</td><td>{MOIS[p.mois_emprunt]||''}</td><td>{MOIS[p.mois_limite]||''}</td><td className="n">{fmt(p.capital)}</td><td className="n">{fmt(p.montant_rembourse||0)}</td><td className="n">{fmt(p.total_du)}</td><td>{p.statut==='solde'?'Soldé':p.statut==='retard'?'En retard':'En cours'}</td></tr>)}</tbody></table></div>
         :<p>Aucun prêt en 2026.</p>}
       <h3>Tontine</h3>
       {sit.tontine.length?<table className="pdoc-t"><thead><tr><th>Rang</th><th>Mois</th><th>Statut</th><th className="n">Montant</th></tr></thead>

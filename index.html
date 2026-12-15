@@ -776,6 +776,10 @@ button.row{cursor:pointer}button.row:active{background:var(--line2)}
 .pdoc-t tr.tot td{font-weight:800;background:#fbf3dc;border-top:2px solid #c8a21c}
 .pdoc-grid th,.pdoc-grid td{font-size:10.5px;padding:4px}
 .pdoc tr:hover td{background:inherit}.pdoc td{white-space:normal}.pdoc td.n,.pdoc th.n{text-align:right;white-space:nowrap}
+.pdoc{box-sizing:border-box;width:100%}
+.pdoc-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.pdoc-scroll>table{min-width:560px}
+@media(max-width:600px){.pdoc{padding:16px 12px}.pdoc-head{gap:8px}.pdoc-head img{width:44px;height:44px}.pdoc-org{font-size:13px}}
 .pdoc-foot{margin-top:22px;padding-top:8px;border-top:1px solid #e6d08a;text-align:center;font-size:10.5px;color:#5a7a5a}
 @media print{
   @page{size:A4;margin:12mm}
@@ -783,6 +787,8 @@ button.row{cursor:pointer}button.row:active{background:var(--line2)}
   body.print-doc .apercu{position:static;background:#fff;display:block}
   body.print-doc .apercu-page{padding:0;overflow:visible}
   body.print-doc .pdoc{box-shadow:none;max-width:none;padding:0}
+  body.print-doc .pdoc-scroll{overflow:visible}
+  body.print-doc .pdoc-scroll>table{min-width:0}
   body.print-doc *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
 
