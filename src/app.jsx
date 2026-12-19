@@ -1729,8 +1729,8 @@ const COTI_RECU=[['emprunt','Emprunt reçu'],['aide','Aide reçue']];
 const ORDRE_DU_JOUR=["Prière d'ouverture",'Nouvelles familiales','Inscriptions','Épargnes (Principale & Scolaire)','Gestion de la Loto',
   'Opérations de tontines','Remboursement des dettes','Questions diverses','Collation'];
 // Règle 2026 : pénalité 10 %/mois sur le solde après l'échéance.
-// Prêts d'avant septembre (AG <= 7) : arrêtée fin août. Prêts d'après (AG >= 8) : pas de plafond, dès 2 mois de retard.
-const moisPenalite=(p,cur)=>{const lim=p.mois_limite||0;return (p.mois_emprunt||0)>=8?(cur-lim>=2?cur-lim:0):Math.max(0,Math.min(cur,8)-lim);};
+// Prêts d'avant septembre (AG <= 7) : arrêtée fin août. Prêts d'après (AG >= 8) : sans plafond, comptée après les 2 mois de délai.
+const moisPenalite=(p,cur)=>Math.max(0,((p.mois_emprunt||0)>=8?cur:Math.min(cur,8))-(p.mois_limite||0));
 const detailPret=(p)=>{
   const statut=statutPret(p),retard=statut==='retard'?Math.max(0,moisCourant()-(p.mois_limite||0)):0;
   const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0)),penalite=statut==='retard'?Math.round(solde*0.10*moisPenalite(p,moisCourant())):0;
