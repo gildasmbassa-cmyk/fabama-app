@@ -1018,6 +1018,10 @@ function TabMembres({data,role}){
   const filtres=membres.filter(m=>sansAccent(m.nom).includes(sansAccent(search)));
   const [xlEnCours,lancerXL]=useExportExcel();
   const exportXL=()=>lancerXL('membres',data,{liste:filtres});
+  const [pdfEnCours,lancerPDF]=useExportPDF();
+  const pdfUn=(m)=>lancerPDF(data,[m],nomFichier(m.nom));
+  const avecMvt=filtres.filter(m=>aDesMouvements(data,m));
+  const pdfTous=()=>avecMvt.length?lancerPDF(data,avecMvt,'Fabama_Situations_Membres_2026'):window.alert('Aucun membre avec des mouvements en 2026 dans cette liste.');
   const BUREAU=['Président','Trésorière','Trésorier','Secrétaire général'];
   return(
     <div className="tab-content">
@@ -1025,6 +1029,7 @@ function TabMembres({data,role}){
         <label className="search"><Icon n="search" size="sm"/><input placeholder="Rechercher un membre" value={search} onChange={e=>setSearch(e.target.value)} aria-label="Rechercher un membre"/></label>
         <button className="icon-btn" onClick={exportXL} disabled={xlEnCours} title="Exporter en Excel (document officiel)" aria-label="Exporter la liste en Excel"><Icon n="download"/></button>
       </div>
+      <button className="btn btn-secondary btn-block" style={{marginBottom:12}} onClick={pdfTous} disabled={pdfEnCours||!filtres.length}><Icon n="printer" size="sm"/>{pdfEnCours?'Génération du PDF…':`Situations 2026 en PDF — ${avecMvt.length} membre${avecMvt.length>1?'s':''} (un PDF, une page par membre)`}</button>
       <div className="list-meta">{filtres.length} membre{filtres.length>1?'s':''}{search?` sur ${membres.length}`:''}</div>
       {filtres.length===0
         ?<Empty icon="users" title="Aucun membre" text={search?'Aucun nom ne correspond à la recherche.':'La liste s’affiche une fois connecté.'}/>
@@ -1040,6 +1045,7 @@ function TabMembres({data,role}){
                   {m.statut&&m.statut!=='actif'&&<Chip tone={m.statut==='debiteur'?'danger':'neutral'}>{m.statut}</Chip>}
                 </div>
               </div>
+              <button className="icon-btn" onClick={()=>pdfUn(m)} disabled={pdfEnCours} title="Situation 2026 en PDF" aria-label={`Télécharger la situation de ${m.nom} en PDF`}><Icon n="download" size="sm"/></button>
               {m.telephone&&<a className="icon-btn" href={`tel:${m.telephone}`} aria-label={`Appeler ${m.nom}`}><Icon n="phone" size="sm"/></a>}
             </div>
           ))}
@@ -1113,7 +1119,7 @@ function TabPrets({data}){
   const liste=prets.map(p=>{
     const statut=statutPret(p);
     const moisRetard=statut==='retard'?Math.max(0,(moisActuel-(p.mois_limite||0))):0;
-    const penalite=statut==='retard'?Math.round((p.capital-(p.montant_rembourse||0))*0.10*moisRetard):0;
+    const penalite=statut==='retard'?Math.round((p.capital-(p.montant_rembourse||0))*0.10*Math.max(0,Math.min(moisActuel,MOIS_FIN_PENALITES)-(p.mois_limite||0))):0;
     const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0));
     return {
       membre:p.membre_nom||p.membre||'',type:p.type_credit||p.type||'',capital:p.capital||0,rembourse:p.montant_rembourse||0,
@@ -1722,9 +1728,10 @@ const COTI_VERSE=[['inscription','Inscription'],['secours','Secours'],['timbres'
 const COTI_RECU=[['emprunt','Emprunt reçu'],['aide','Aide reçue']];
 const ORDRE_DU_JOUR=["Prière d'ouverture",'Nouvelles familiales','Inscriptions','Épargnes (Principale & Scolaire)','Gestion de la Loto',
   'Opérations de tontines','Remboursement des dettes','Questions diverses','Collation'];
+const MOIS_FIN_PENALITES=8; // règle 2026 : les pénalités de retard (10 %/mois) s'arrêtent fin août
 const detailPret=(p)=>{
   const statut=statutPret(p),retard=statut==='retard'?Math.max(0,moisCourant()-(p.mois_limite||0)):0;
-  const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0)),penalite=statut==='retard'?Math.round(solde*0.10*retard):0;
+  const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0)),penalite=statut==='retard'?Math.round(solde*0.10*Math.max(0,Math.min(moisCourant(),MOIS_FIN_PENALITES)-(p.mois_limite||0))):0;
   return {statut,retard,solde,penalite,total_du:solde+penalite};
 };
 const dateJour=(iso)=>iso?new Date(String(iso).slice(0,10)+'T00:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'}):'';
@@ -1741,6 +1748,100 @@ const situationMembre=(d)=>{
   };
 };
 const nomFichier=(nom)=>'Fabama_Situation_Membre_'+String(nom||'Membre').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Za-z0-9]+/g,'_').replace(/^_|_$/g,'')+'_2026';
+
+// ══ PDF DES SITUATIONS (bureau) : téléchargement direct d'un membre ou de tous ══
+let _jspdfP=null;
+const chargerJsPDF=()=>{
+  if(window.jspdf&&window.jspdf.jsPDF&&window.jspdf.jsPDF.API.autoTable)return Promise.resolve(window.jspdf.jsPDF);
+  if(!_jspdfP)_jspdfP=new Promise((ok,ko)=>{
+    const add=(src)=>new Promise((res,rej)=>{const s=document.createElement('script');s.src=src;s.onload=res;s.onerror=()=>rej(new Error('impossible de charger le module PDF (vérifie la connexion)'));document.head.appendChild(s);});
+    add('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js')
+      .then(()=>add('https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js'))
+      .then(()=>ok(window.jspdf.jsPDF),e=>{_jspdfP=null;ko(e);});
+  });
+  return _jspdfP;
+};
+const pdfF=(n)=>fmt(n).replace(/[\u202f\u00a0]/g,' '); // l'espace fine de toLocaleString n'existe pas dans la police PDF
+const donneesMembre=(data,m)=>({
+  cotisations:(data.cotisations||[]).filter(c=>c.membre_nom===m.nom).sort((a,b)=>a.mois-b.mois),
+  prets:(data.prets||[]).filter(p=>p.membre_nom===m.nom),
+  tontine:(data.tontine||[]).filter(t=>t.beneficiaire_nom===m.nom),
+  reports:(data.reports||[]).filter(r=>r.membre_nom===m.nom),
+});
+const aDesMouvements=(data,m)=>{const d=donneesMembre(data,m);return d.cotisations.length+d.prets.length+d.tontine.length+d.reports.length>0;};
+const construirePDFSituations=(jsPDF,logo,data,liste)=>{
+  const doc=new jsPDF({unit:'mm',format:'a4'});
+  const W=210,M=14,VERT=[46,107,46];
+  const nomBureau=(r)=>((data.membres||[]).find(x=>x.role===r)||{}).nom||'';
+  const img=logo?'data:image/png;base64,'+logo:null;
+  const edite=new Date().toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'});
+  const dernierMois=(data.cotisations||[]).reduce((a,x)=>Math.max(a,x.mois||0),0); // dernière AG chargée dans l'app
+  let y=0;
+  const titre=(t)=>{if(y>255){doc.addPage();y=16;}doc.setFont('helvetica','bold').setFontSize(10).setTextColor(...VERT).text(t,M,y);y+=2;};
+  const table=(opts)=>{doc.autoTable({startY:y,margin:{left:M,right:M},theme:'grid',styles:{fontSize:8,cellPadding:1.4,lineColor:[200,210,200],lineWidth:0.2,textColor:30},headStyles:{fillColor:VERT,textColor:255,fontStyle:'bold'},...opts});y=doc.lastAutoTable.finalY+5;};
+  liste.forEach((m,i)=>{
+    if(i)doc.addPage();
+    const d=donneesMembre(data,m),sit=situationMembre(d),c=d.cotisations;
+    if(img){doc.addImage(img,'PNG',M,9,20,20);doc.addImage(img,'PNG',W-M-20,9,20,20);}
+    doc.setFont('helvetica','bold').setFontSize(14).setTextColor(...VERT).text('FAMILLE BAFIA DE MAROUA (FABAMA)',W/2,15,{align:'center'});
+    doc.setFont('helvetica','normal').setFontSize(8).setTextColor(90).text('Plateforme de Gestion des Membres et des Cotisations',W/2,20.5,{align:'center'});
+    doc.setFont('helvetica','bold').setFontSize(11).setTextColor(20).text('SITUATION DU MEMBRE — EXERCICE 2026',W/2,27,{align:'center'});
+    doc.setDrawColor(...VERT).setLineWidth(0.6).line(M,32,W-M,32);
+    y=37;
+    const statut=m.statut==='actif'?'Actif':String(m.statut||'').replace(/^./,x=>x.toUpperCase());
+    table({theme:'plain',body:[['Membre',m.nom,'ID membre',m.code_membre||'—'],['Fonction',m.role||'Membre','Statut',statut],['Édité le',edite,'Situation arrêtée à','AG de '+(MOIS[dernierMois]||'—')+' 2026']],
+      styles:{fontSize:9,cellPadding:1.2},columnStyles:{0:{fontStyle:'bold',cellWidth:24},2:{fontStyle:'bold',cellWidth:38}}});
+    const verseTontine=c.reduce((a,x)=>a+(x.tontine_versee||0),0),reste=sit.pretsDu+sit.impayes;
+    titre('Récapitulatif');
+    table({styles:{fontSize:8,cellPadding:0.9,lineColor:[200,210,200],lineWidth:0.2,textColor:30},body:[['Total versé en 2026',pdfF(sit.verse)+' F'],['dont épargne',pdfF(sit.epargne)+' F'],['dont loto',pdfF(sit.loto)+' F'],['dont mises de tontine',pdfF(verseTontine)+' F'],
+      ['Tontine reçue',pdfF(sit.tontineRecue)+' F'],['Emprunts reçus',pdfF(sit.emprunts)+' F'],['Aides reçues',pdfF(sit.aides)+' F'],
+      ['Prêts : reste dû (pénalités comprises)',pdfF(sit.pretsDu)+' F'],['Impayés des années précédentes',pdfF(sit.impayes)+' F'],['RESTE À RÉGLER À FABAMA',pdfF(reste)+' F']],
+      columnStyles:{1:{halign:'right',cellWidth:42}},
+      didParseCell:(h)=>{if(h.section==='body'&&h.row.index===9){h.cell.styles.fontStyle='bold';h.cell.styles.fillColor=reste>0?[253,236,234]:[232,245,232];}}});
+    titre('Cotisations par AG');
+    if(c.length){
+      const cols=COTI_VERSE.map(([k,l])=>[k,l==='Remboursement'?'Rembt':l]);
+      table({head:[['Mois',...cols.map(x=>x[1]),'Total']],
+        body:c.map(x=>[MOIS[x.mois],...cols.map(([k])=>x[k]?pdfF(x[k]):''),pdfF(x.total)]),
+        foot:[['Total',...cols.map(([k])=>pdfF(c.reduce((a,x)=>a+(x[k]||0),0))),pdfF(sit.verse)]],
+        styles:{fontSize:7,cellPadding:1.1,lineColor:[200,210,200],lineWidth:0.2,textColor:30,halign:'right'},
+        columnStyles:{0:{halign:'left'}},footStyles:{fillColor:[232,245,232],textColor:20,fontStyle:'bold'}});
+    }else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucune cotisation enregistrée en 2026.',M,y+3);y+=9;}
+    titre('Prêts');
+    if(sit.prets.length){
+      table({head:[['Crédit','Emprunté','Échéance','Capital','Remboursé','Pénalité','Reste dû','Statut']],
+        body:sit.prets.map(p=>[p.type_credit,MOIS[p.mois_emprunt]||'',MOIS[p.mois_limite]||'',pdfF(p.capital),pdfF(p.montant_rembourse||0),p.penalite?pdfF(p.penalite):'',pdfF(p.total_du),p.statut==='solde'?'Soldé':p.statut==='retard'?'En retard':'En cours']),
+        columnStyles:{3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right'}}});
+      if(sit.prets.some(p=>p.penalite)){y-=3;doc.setFont('helvetica','italic').setFontSize(7.5).setTextColor(90).text('Pénalités de retard (10 % par mois) arrêtées fin août 2026.',M,y);y+=6;}
+    }else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun prêt en 2026.',M,y+3);y+=9;}
+    titre('Tontine');
+    if(sit.tontine.length)table({head:[['Rang','Mois','Statut','Date','Montant']],body:sit.tontine.map(t=>[t.rang,MOIS[t.rang],t.statut,fmtDateFR(t.date_paiement),pdfF(t.pot||120000)+' F']),columnStyles:{4:{halign:'right'}}});
+    else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun rang de tontine en 2026.',M,y+3);y+=9;}
+    if(d.reports.length){
+      titre('Impayés des années précédentes');
+      table({head:[['Année','Type','Dû','Pénalité','Versé','Reste à payer']],body:d.reports.map(r=>[r.annee_source,r.type_report,pdfF(r.montant_du),pdfF(r.penalite||0),pdfF(r.montant_rembourse||0),pdfF(r.reste_a_payer)]),
+        columnStyles:{2:{halign:'right'},3:{halign:'right'},4:{halign:'right'},5:{halign:'right'}}});
+    }
+    if(y>262){doc.addPage();}
+    y=270;doc.setFont('helvetica','bold').setFontSize(9).setTextColor(20);
+    doc.text('La Trésorière',M+8,y);doc.text('Le Secrétaire Général',W-M-8,y,{align:'right'});
+    doc.setFont('helvetica','normal').setFontSize(8.5).text(nomBureau('Trésorière'),M+8,y+13);doc.text(nomBureau('Secrétaire général'),W-M-8,y+13,{align:'right'});
+  });
+  const n=doc.getNumberOfPages();
+  for(let p=1;p<=n;p++){doc.setPage(p);doc.setFont('helvetica','normal').setFontSize(7.5).setTextColor(110).text(`Document généré depuis la plateforme FABAMA · Transparence · Suivi · Solidarité — page ${p}/${n}`,W/2,291,{align:'center'});}
+  return doc;
+};
+function useExportPDF(){
+  const [enCours,setEnCours]=useState(false);
+  const lancer=async(data,liste,fichier)=>{
+    if(enCours)return;setEnCours(true);
+    try{const [jsPDF,logo]=await Promise.all([chargerJsPDF(),chargerLogoB64()]);construirePDFSituations(jsPDF,logo,data,liste).save(fichier+'.pdf');}
+    catch(e){console.error(e);window.alert('Export PDF impossible : '+(e&&e.message||e));}
+    finally{setEnCours(false);}
+  };
+  return [enCours,lancer];
+}
+// ══ PDF — fin ══
 
 function DocSituation({moi,d,sit}){
   const c=d.cotisations||[];
