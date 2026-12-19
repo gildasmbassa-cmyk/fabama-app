@@ -1119,7 +1119,7 @@ function TabPrets({data}){
   const liste=prets.map(p=>{
     const statut=statutPret(p);
     const moisRetard=statut==='retard'?Math.max(0,(moisActuel-(p.mois_limite||0))):0;
-    const penalite=statut==='retard'?Math.round((p.capital-(p.montant_rembourse||0))*0.10*Math.max(0,Math.min(moisActuel,MOIS_FIN_PENALITES)-(p.mois_limite||0))):0;
+    const penalite=statut==='retard'?Math.round((p.capital-(p.montant_rembourse||0))*0.10*moisPenalite(p,moisActuel)):0;
     const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0));
     return {
       membre:p.membre_nom||p.membre||'',type:p.type_credit||p.type||'',capital:p.capital||0,rembourse:p.montant_rembourse||0,
@@ -1728,10 +1728,12 @@ const COTI_VERSE=[['inscription','Inscription'],['secours','Secours'],['timbres'
 const COTI_RECU=[['emprunt','Emprunt reçu'],['aide','Aide reçue']];
 const ORDRE_DU_JOUR=["Prière d'ouverture",'Nouvelles familiales','Inscriptions','Épargnes (Principale & Scolaire)','Gestion de la Loto',
   'Opérations de tontines','Remboursement des dettes','Questions diverses','Collation'];
-const MOIS_FIN_PENALITES=8; // règle 2026 : les pénalités de retard (10 %/mois) s'arrêtent fin août
+// Règle 2026 : pénalité 10 %/mois sur le solde après l'échéance.
+// Prêts d'avant septembre (AG <= 7) : arrêtée fin août. Prêts d'après (AG >= 8) : pas de plafond, dès 2 mois de retard.
+const moisPenalite=(p,cur)=>{const lim=p.mois_limite||0;return (p.mois_emprunt||0)>=8?(cur-lim>=2?cur-lim:0):Math.max(0,Math.min(cur,8)-lim);};
 const detailPret=(p)=>{
   const statut=statutPret(p),retard=statut==='retard'?Math.max(0,moisCourant()-(p.mois_limite||0)):0;
-  const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0)),penalite=statut==='retard'?Math.round(solde*0.10*Math.max(0,Math.min(moisCourant(),MOIS_FIN_PENALITES)-(p.mois_limite||0))):0;
+  const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0)),penalite=statut==='retard'?Math.round(solde*0.10*moisPenalite(p,moisCourant())):0;
   return {statut,retard,solde,penalite,total_du:solde+penalite};
 };
 const dateJour=(iso)=>iso?new Date(String(iso).slice(0,10)+'T00:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'}):'';
@@ -1812,7 +1814,7 @@ const construirePDFSituations=(jsPDF,logo,data,liste)=>{
       table({head:[['Crédit','Emprunté','Échéance','Capital','Remboursé','Pénalité','Reste dû','Statut']],
         body:sit.prets.map(p=>[p.type_credit,MOIS[p.mois_emprunt]||'',MOIS[p.mois_limite]||'',pdfF(p.capital),pdfF(p.montant_rembourse||0),p.penalite?pdfF(p.penalite):'',pdfF(p.total_du),p.statut==='solde'?'Soldé':p.statut==='retard'?'En retard':'En cours']),
         columnStyles:{3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right'}}});
-      if(sit.prets.some(p=>p.penalite)){y-=3;doc.setFont('helvetica','italic').setFontSize(7.5).setTextColor(90).text('Pénalités de retard (10 % par mois) arrêtées fin août 2026.',M,y);y+=6;}
+      if(sit.prets.some(p=>p.penalite)){y-=3;doc.setFont('helvetica','italic').setFontSize(7.5).setTextColor(90).text('Pénalités de retard : 10 % par mois sur le solde (arrêtées fin août pour les prêts d\'avant septembre).',M,y);y+=6;}
     }else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun prêt en 2026.',M,y+3);y+=9;}
     titre('Tontine');
     if(sit.tontine.length)table({head:[['Rang','Mois','Statut','Date','Montant']],body:sit.tontine.map(t=>[t.rang,MOIS[t.rang],t.statut,fmtDateFR(t.date_paiement),pdfF(t.pot||120000)+' F']),columnStyles:{4:{halign:'right'}}});
