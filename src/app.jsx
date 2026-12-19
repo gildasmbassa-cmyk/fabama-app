@@ -1030,8 +1030,10 @@ function TabMembres({data,role}){
         <label className="search"><Icon n="search" size="sm"/><input placeholder="Rechercher un membre" value={search} onChange={e=>setSearch(e.target.value)} aria-label="Rechercher un membre"/></label>
         <button className="icon-btn" onClick={exportXL} disabled={xlEnCours} title="Exporter en Excel (document officiel)" aria-label="Exporter la liste en Excel"><Icon n="download"/></button>
       </div>
-      <button className="btn btn-secondary btn-block" style={{marginBottom:12}} onClick={pdfTous} disabled={pdfEnCours||!filtres.length}><Icon n="printer" size="sm"/>{pdfEnCours?'Génération du PDF…':`Situations 2026 en PDF — ${avecMvt.length} membre${avecMvt.length>1?'s':''} (un PDF, une page par membre)`}</button>
-      <button className="btn btn-secondary btn-block" style={{marginBottom:12}} onClick={pdfGeneral} disabled={pdfEnCours}><Icon n="chart" size="sm"/>{pdfEnCours?'Génération du PDF…':'Export général 2026 en PDF (tous les membres, 1 tableau)'}</button>
+      <div className="export-pdf">
+        <button className="export-card" onClick={pdfTous} disabled={pdfEnCours||!filtres.length} aria-label="Télécharger les situations individuelles en PDF"><Icon n="users"/><span><b>Situations</b><small>{pdfEnCours?'Génération…':`${avecMvt.length} fiches · 1 PDF`}</small></span></button>
+        <button className="export-card" onClick={pdfGeneral} disabled={pdfEnCours} aria-label="Télécharger l'export général en PDF"><Icon n="chart"/><span><b>Export général</b><small>{pdfEnCours?'Génération…':'Tous les mois · tous les membres'}</small></span></button>
+      </div>
       <div className="list-meta">{filtres.length} membre{filtres.length>1?'s':''}{search?` sur ${membres.length}`:''}</div>
       {filtres.length===0
         ?<Empty icon="users" title="Aucun membre" text={search?'Aucun nom ne correspond à la recherche.':'La liste s’affiche une fois connecté.'}/>
@@ -1835,51 +1837,75 @@ const construirePDFSituations=(jsPDF,logo,data,liste)=>{
   for(let p=1;p<=n;p++){doc.setPage(p);doc.setFont('helvetica','normal').setFontSize(7.5).setTextColor(110).text(`Document généré depuis la plateforme FABAMA · Transparence · Suivi · Solidarité — page ${p}/${n}`,W/2,291,{align:'center'});}
   return doc;
 };
-// Export général : un seul PDF (paysage) — tous les membres sur un tableau, bilan par AG, prêts en cours
+// Export général : un seul PDF (paysage) — synthèse annuelle par membre, puis une section par AG (tous les membres, toutes les colonnes), puis prêts en cours
+const COLS_AG=[['inscription','Inscr.'],['secours','Secours'],['timbres','Timbres'],['epargne','Épargne'],['loto','Loto'],['tontine_versee','Tontine'],['remboursement','Rembt'],['interets','Intérêts'],['frais_collation','Collat.'],['emprunt','Emprunt'],['aide','Aide']];
 const construirePDFGeneral=(jsPDF,logo,data)=>{
   const doc=new jsPDF({unit:'mm',format:'a4',orientation:'landscape'});
-  const W=297,M=12,VERT=[46,107,46];
+  const W=297,M=10,VERT=[46,107,46];
   const img=logo?'data:image/png;base64,'+logo:null;
   const edite=new Date().toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'});
-  const dernierMois=(data.cotisations||[]).reduce((a,x)=>Math.max(a,x.mois||0),0);
-  const lignes=(data.membres||[]).filter(m=>aDesMouvements(data,m)).map(m=>{const sit=situationMembre(donneesMembre(data,m));return {m,sit};});
+  const cots=data.cotisations||[];
+  const dernierMois=cots.reduce((a,x)=>Math.max(a,x.mois||0),0);
+  const lignes=(data.membres||[]).filter(m=>aDesMouvements(data,m)).map(m=>({m,sit:situationMembre(donneesMembre(data,m))}));
   const S=(f)=>lignes.reduce((a,l)=>a+f(l.sit),0);
-  if(img){doc.addImage(img,'PNG',M,8,20,20);doc.addImage(img,'PNG',W-M-20,8,20,20);}
-  doc.setFont('helvetica','bold').setFontSize(15).setTextColor(...VERT).text('FAMILLE BAFIA DE MAROUA (FABAMA)',W/2,15,{align:'center'});
-  doc.setFont('helvetica','bold').setFontSize(11).setTextColor(20).text('SITUATION GÉNÉRALE DES MEMBRES — EXERCICE 2026',W/2,22,{align:'center'});
-  doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(90).text(`Édité le ${edite} · situation arrêtée à l'AG de ${MOIS[dernierMois]||'—'} 2026`,W/2,27,{align:'center'});
-  doc.setDrawColor(...VERT).setLineWidth(0.6).line(M,31,W-M,31);
-  const st={fontSize:8,cellPadding:1.3,lineColor:[200,210,200],lineWidth:0.2,textColor:30};
-  const hd={fillColor:VERT,textColor:255,fontStyle:'bold'};
+  const st={fontSize:7.5,cellPadding:1.1,lineColor:[200,210,200],lineWidth:0.2,textColor:30};
+  const hd={fillColor:VERT,textColor:255,fontStyle:'bold',halign:'center'};
+  const ft={fillColor:[232,245,232],textColor:20,fontStyle:'bold'};
   const R={halign:'right'};
-  doc.autoTable({startY:35,margin:{left:M,right:M},theme:'grid',styles:st,headStyles:hd,footStyles:{fillColor:[232,245,232],textColor:20,fontStyle:'bold'},
-    head:[['N°','Membre','Statut','Total versé','Épargne','Loto','Emprunts reçus','Aides reçues','Prêts dû','Impayés','Reste à régler']],
-    body:lignes.map((l,i)=>[i+1,l.m.nom,l.m.statut==='actif'?'Actif':(l.m.statut||''),pdfF(l.sit.verse),pdfF(l.sit.epargne),pdfF(l.sit.loto),pdfF(l.sit.emprunts),pdfF(l.sit.aides),pdfF(l.sit.pretsDu),pdfF(l.sit.impayes),pdfF(l.sit.pretsDu+l.sit.impayes)]),
-    foot:[['','TOTAL','',pdfF(S(x=>x.verse)),pdfF(S(x=>x.epargne)),pdfF(S(x=>x.loto)),pdfF(S(x=>x.emprunts)),pdfF(S(x=>x.aides)),pdfF(S(x=>x.pretsDu)),pdfF(S(x=>x.impayes)),pdfF(S(x=>x.pretsDu+x.impayes))]],
-    columnStyles:{0:{cellWidth:9},3:R,4:R,5:R,6:R,7:R,8:R,9:R,10:{...R,fontStyle:'bold'}}});
-  let y=doc.lastAutoTable.finalY+8;
-  const titre=(t,h)=>{if(y+h>195){doc.addPage();y=16;}doc.setFont('helvetica','bold').setFontSize(10).setTextColor(...VERT).text(t,M,y);y+=2;};
-  const bil=calcBilans(data),reun=data.reunions||[];
-  titre('Bilan par AG',20+bil.length*5.5);
-  doc.autoTable({startY:y,margin:{left:M,right:M},theme:'grid',styles:st,headStyles:hd,footStyles:{fillColor:[232,245,232],textColor:20,fontStyle:'bold'},
-    head:[['AG','Date','Entrées','Sorties','Solde du mois']],
-    body:bil.map(b=>[MOIS[b.mois],fmtDateFR(b.date),pdfF(b.entrees),pdfF(b.sorties),pdfF(b.solde)]),
-    foot:[['TOTAL','',pdfF(bil.reduce((a,b)=>a+b.entrees,0)),pdfF(bil.reduce((a,b)=>a+b.sorties,0)),pdfF(bil.reduce((a,b)=>a+b.solde,0))]],
-    columnStyles:{2:R,3:R,4:R}});
-  y=doc.lastAutoTable.finalY+8;
-  const prets=lignes.flatMap(l=>l.sit.prets.filter(p=>p.total_du>0).map(p=>({nom:l.m.nom,...p})));
-  titre('Prêts en cours',20+prets.length*5.5);
-  if(prets.length)doc.autoTable({startY:y,margin:{left:M,right:M},theme:'grid',styles:st,headStyles:hd,footStyles:{fillColor:[232,245,232],textColor:20,fontStyle:'bold'},
-    head:[['Membre','Crédit','Emprunté (AG)','Échéance (AG)','Capital','Remboursé','Solde','Pénalité','Total dû','Statut']],
-    body:prets.sort((a,b)=>b.total_du-a.total_du).map(p=>[p.nom,p.type_credit,MOIS[p.mois_emprunt]||'',MOIS[p.mois_limite]||'',pdfF(p.capital),pdfF(p.montant_rembourse||0),pdfF(p.solde),p.penalite?pdfF(p.penalite):'',pdfF(p.total_du),p.statut==='retard'?'En retard':'En cours']),
+  const tete=(titre,sous)=>{
+    if(img){doc.addImage(img,'PNG',M,6,16,16);doc.addImage(img,'PNG',W-M-16,6,16,16);}
+    doc.setFont('helvetica','bold').setFontSize(13).setTextColor(...VERT).text('FAMILLE BAFIA DE MAROUA (FABAMA)',W/2,12,{align:'center'});
+    doc.setFontSize(10.5).setTextColor(20).text(titre,W/2,18,{align:'center'});
+    doc.setFont('helvetica','normal').setFontSize(8).setTextColor(90).text(sous,W/2,22.5,{align:'center'});
+    doc.setDrawColor(...VERT).setLineWidth(0.5).line(M,25,W-M,25);
+    return 29;
+  };
+  const tab=(y,o)=>{doc.autoTable({startY:y,margin:{left:M,right:M,top:28},theme:'grid',styles:st,headStyles:hd,footStyles:ft,...o});return doc.lastAutoTable.finalY;};
+  // 1) Synthèse annuelle par membre
+  let y=tete('SITUATION GÉNÉRALE — EXERCICE 2026',`Synthèse annuelle par membre · édité le ${edite} · arrêtée à l'AG de ${MOIS[dernierMois]||'—'} 2026`);
+  tab(y,{head:[['N°','Membre','Total versé','Épargne','Loto','Emprunts reçus','Aides reçues','Prêts dû','Impayés','Reste à régler']],
+    body:lignes.map((l,i)=>[i+1,l.m.nom,pdfF(l.sit.verse),pdfF(l.sit.epargne),pdfF(l.sit.loto),pdfF(l.sit.emprunts),pdfF(l.sit.aides),pdfF(l.sit.pretsDu),pdfF(l.sit.impayes),pdfF(l.sit.pretsDu+l.sit.impayes)]),
+    foot:[['','TOTAL',pdfF(S(x=>x.verse)),pdfF(S(x=>x.epargne)),pdfF(S(x=>x.loto)),pdfF(S(x=>x.emprunts)),pdfF(S(x=>x.aides)),pdfF(S(x=>x.pretsDu)),pdfF(S(x=>x.impayes)),pdfF(S(x=>x.pretsDu+x.impayes))]],
+    columnStyles:{0:{cellWidth:9,halign:'center'},2:R,3:R,4:R,5:R,6:R,7:R,8:R,9:{...R,fontStyle:'bold'}}});
+  // 2) Une section par AG : tous les membres, toutes les colonnes
+  const bils=calcBilans(data);
+  for(let mois=1;mois<=12;mois++){
+    const rows=cots.filter(c=>c.mois===mois);if(!rows.length)continue;
+    const bil=bils.find(b=>b.mois===mois);
+    const reu=(data.reunions||[]).find(r=>r.mois===mois);
+    doc.addPage();
+    y=tete(`AG DE ${(MOIS[mois]||'').toUpperCase()} 2026`,`${reu&&reu.date_reunion?'Réunion du '+fmtDateFR(reu.date_reunion):'Date non renseignée'} · ${rows.length} membre${rows.length>1?'s':''} · situation de chaque membre à cette AG`);
+    const tot=(k)=>rows.reduce((a,c)=>a+(c[k]||0),0);
+    const ordre=(data.membres||[]).map(m=>m.nom);
+    rows.sort((a,b)=>ordre.indexOf(a.membre_nom)-ordre.indexOf(b.membre_nom));
+    y=tab(y,{head:[['Membre',...COLS_AG.map(c=>c[1]),'Total versé']],
+      body:rows.map(c=>[c.membre_nom,...COLS_AG.map(([k])=>c[k]?pdfF(c[k]):''),pdfF(c.total)]),
+      foot:[['TOTAL',...COLS_AG.map(([k])=>pdfF(tot(k))),pdfF(tot('total'))]],
+      columnStyles:{0:{cellWidth:52},...Object.fromEntries(Array.from({length:COLS_AG.length+1},(_,i)=>[i+1,R]))}});
+    if(bil){
+      y+=5;if(y>188){doc.addPage();y=tete(`AG DE ${(MOIS[mois]||'').toUpperCase()} 2026`,'Bilan de l\'AG');}
+      tab(y,{tableWidth:120,head:[['Bilan de l\'AG','Montant']],body:[['Entrées (cotisations + recettes)',pdfF(bil.entrees)+' F'],['Sorties (emprunts, aides, collation, tontine, dépenses)',pdfF(bil.sorties)+' F'],['SOLDE DU MOIS',pdfF(bil.solde)+' F']],
+        columnStyles:{0:{cellWidth:88},1:{...R,cellWidth:32,fontStyle:'bold'}}});
+    }
+  }
+  // 3) Prêts en cours + bilan par AG
+  doc.addPage();
+  y=tete('PRÊTS EN COURS ET BILAN PAR AG','Pénalités : 10 % par mois sur le solde, arrêtées fin août pour les prêts d\'avant septembre');
+  const prets=lignes.flatMap(l=>l.sit.prets.filter(p=>p.total_du>0).map(p=>({nom:l.m.nom,...p}))).sort((a,b)=>b.total_du-a.total_du);
+  if(prets.length)y=tab(y,{head:[['Membre','Crédit','Emprunté (AG)','Échéance (AG)','Capital','Remboursé','Solde','Pénalité','Total dû','Statut']],
+    body:prets.map(p=>[p.nom,p.type_credit,MOIS[p.mois_emprunt]||'',MOIS[p.mois_limite]||'',pdfF(p.capital),pdfF(p.montant_rembourse||0),pdfF(p.solde),p.penalite?pdfF(p.penalite):'',pdfF(p.total_du),p.statut==='retard'?'En retard':'En cours']),
     foot:[['TOTAL','','','','','',pdfF(prets.reduce((a,p)=>a+p.solde,0)),pdfF(prets.reduce((a,p)=>a+p.penalite,0)),pdfF(prets.reduce((a,p)=>a+p.total_du,0)),'']],
     columnStyles:{4:R,5:R,6:R,7:R,8:{...R,fontStyle:'bold'}}});
-  else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun prêt en cours.',M,y+3);}
-  y=Math.max(y,(doc.lastAutoTable&&doc.lastAutoTable.finalY)||y)+10;
-  if(y>180){doc.addPage();y=20;}
+  else{doc.setFont('helvetica','normal').setFontSize(9).setTextColor(60).text('Aucun prêt en cours.',M,y+4);y+=8;}
+  y+=6;
+  y=tab(y,{head:[['AG','Date','Entrées','Sorties','Solde du mois']],
+    body:bils.map(b=>{const r=(data.reunions||[]).find(x=>x.mois===b.mois);return [MOIS[b.mois],fmtDateFR(r&&r.date_reunion),pdfF(b.entrees),pdfF(b.sorties),pdfF(b.solde)];}),
+    foot:[['TOTAL','',pdfF(bils.reduce((a,b)=>a+b.entrees,0)),pdfF(bils.reduce((a,b)=>a+b.sorties,0)),pdfF(bils.reduce((a,b)=>a+b.solde,0))]],
+    columnStyles:{2:R,3:R,4:R}});
+  y+=10;if(y>178){doc.addPage();y=30;}
   const nb=(r)=>((data.membres||[]).find(x=>x.role===r)||{}).nom||'';
   doc.setFont('helvetica','bold').setFontSize(9).setTextColor(20).text('La Trésorière',M+10,y);doc.text('Le Secrétaire Général',W-M-10,y,{align:'right'});
-  doc.setFont('helvetica','normal').setFontSize(8.5).text(nb('Trésorière'),M+10,y+16);doc.text(nb('Secrétaire général'),W-M-10,y+16,{align:'right'});
+  doc.setFont('helvetica','normal').setFontSize(8.5).text(nb('Trésorière'),M+10,y+14);doc.text(nb('Secrétaire général'),W-M-10,y+14,{align:'right'});
   const n=doc.getNumberOfPages();
   for(let q=1;q<=n;q++){doc.setPage(q);doc.setFont('helvetica','normal').setFontSize(7.5).setTextColor(110).text(`Document généré depuis la plateforme FABAMA · Transparence · Suivi · Solidarité — page ${q}/${n}`,W/2,205,{align:'center'});}
   return doc;
