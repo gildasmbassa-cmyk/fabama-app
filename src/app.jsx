@@ -184,12 +184,17 @@ const fmtDateFR=(iso)=>iso?String(iso).slice(0,10).split('-').reverse().join('/'
 // Bilans affichés = calcul à partir des cotisations + tontine (même formule que l'assistant)
 const bilansAffichage=(data)=>calcBilans(data).map(b=>({mois:b.mois,date_reunion:fmtDateFR(b.date),total_entrees:b.entrees,total_sorties:b.sorties,solde_mois:b.solde,beneficiaire_tontine:b.beneficiaire}));
 // ── Échéance des prêts, jour pour jour (règle du SG, 20/12/2026) ──
-// Date d'octroi = date de l'AG où le prêt est accordé ; échéance = 2 mois jour pour jour après.
+// Date d'octroi = date de l'AG où le prêt est accordé.
+// Prêt pris de janvier à fin août : échéance 2 mois jour pour jour après ; pénalité arrêtée au 30 septembre.
+// Prêt pris de septembre à décembre : échéance 1 mois jour pour jour après ; pénalité arrêtée à la cassation (AG de décembre).
 let DATES_AG={}; // mois de l'AG -> 'AAAA-MM-JJ', mis à jour à chaque chargement
 const majDatesAG=(rows)=>{const o={};(rows||[]).forEach(x=>{if(x&&x.mois&&x.date_reunion)o[x.mois]=String(x.date_reunion).slice(0,10);});DATES_AG=o;};
 const ajouterMois=(d,n)=>{const j=d.getDate(),x=new Date(d.getFullYear(),d.getMonth()+n,1);x.setDate(Math.min(j,new Date(x.getFullYear(),x.getMonth()+1,0).getDate()));return x;};
 const dateOctroi=(p)=>{const s=DATES_AG[p.mois_emprunt];if(s){const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d);}return new Date(p.annee||ANNEE,(p.mois_emprunt||1)-1,1);};
-const echeancePret=(p)=>ajouterMois(dateOctroi(p),2);
+const priseAvantSeptembre=(p)=>dateOctroi(p)<new Date(p.annee||ANNEE,8,1);
+const echeancePret=(p)=>ajouterMois(dateOctroi(p),priseAvantSeptembre(p)?2:1);
+// Lendemain de la cassation (date de l'AG de décembre, sinon 31/12) : la pénalité ne court plus au-delà.
+const finPenalite=(p)=>{const a=p.annee||ANNEE;if(priseAvantSeptembre(p))return new Date(a,9,1);const s=DATES_AG[12];if(s){const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d+1);}return new Date(a+1,0,1);};
 const aujourdhui=()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),d.getDate());};
 // Mois de retard entamés : le lendemain de l'échéance = 1, puis +1 à chaque date anniversaire dépassée.
 const moisEntames=(ech,ref)=>{let n=0;while(n<600&&ajouterMois(ech,n)<ref)n++;return n;};
@@ -1772,10 +1777,9 @@ const COTI_VERSE=[['inscription','Inscription'],['secours','Secours'],['timbres'
 const COTI_RECU=[['emprunt','Emprunt reçu'],['aide','Aide reçue']];
 const ORDRE_DU_JOUR=["Prière d'ouverture",'Nouvelles familiales','Inscriptions','Épargnes (Principale & Scolaire)','Gestion de la Loto',
   'Opérations de tontines','Remboursement des dettes','Questions diverses','Collation'];
-// Règle : pénalité 10 % du solde par mois de retard entamé, à partir de l'échéance (2 mois jour pour jour après l'AG d'octroi).
-// Prêts d'avant l'AG du 05/09 (AG <= 7) : pénalité arrêtée au 31 août. Prêts d'après (AG >= 8) : sans plafond.
+// Règle : pénalité 10 % du solde par mois de retard entamé, dès le lendemain de l'échéance, jusqu'à finPenalite.
 const moisRetardPret=(p)=>moisEntames(echeancePret(p),aujourdhui());
-const moisPenalite=(p)=>{const fin=aujourdhui(),plafond=new Date(p.annee||ANNEE,8,1);return moisEntames(echeancePret(p),(p.mois_emprunt||0)>=8||fin<plafond?fin:plafond);};
+const moisPenalite=(p)=>{const t=aujourdhui(),f=finPenalite(p);return moisEntames(echeancePret(p),t<f?t:f);};
 const detailPret=(p)=>{
   const statut=statutPret(p),retard=statut==='retard'?moisRetardPret(p):0;
   const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0)),penalite=statut==='retard'?Math.round(solde*0.10*moisPenalite(p)):0;
@@ -1859,7 +1863,7 @@ const construirePDFSituations=(jsPDF,logo,data,liste)=>{
       table({head:[['Crédit','Emprunté','Échéance','Capital','Remboursé','Pénalité','Reste dû','Statut']],
         body:sit.prets.map(p=>[p.type_credit,MOIS[p.mois_emprunt]||'',MOIS[p.mois_limite]||'',pdfF(p.capital),pdfF(p.montant_rembourse||0),p.penalite?pdfF(p.penalite):'',pdfF(p.total_du),p.statut==='solde'?'Soldé':p.statut==='retard'?'En retard':'En cours']),
         columnStyles:{3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right'}}});
-      if(sit.prets.some(p=>p.penalite)){y-=3;doc.setFont('helvetica','italic').setFontSize(7.5).setTextColor(90).text('Pénalités : 10 % du solde par mois de retard, dès 2 mois jour pour jour après l\'AG du prêt (arrêtées au 31 août pour les prêts d\'avant l\'AG du 05/09).',M,y);y+=6;}
+      if(sit.prets.some(p=>p.penalite)){y-=3;doc.setFont('helvetica','italic').setFontSize(7.5).setTextColor(90).text('Pénalités : 10 % du solde par mois de retard. Prêt de janvier à août : dès 2 mois après le prêt, jusqu\'au 30 septembre. Prêt de septembre à décembre : dès 1 mois après, jusqu\'à la cassation.',M,y);y+=6;}
     }else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun prêt en '+ANNEE+'.',M,y+3);y+=9;}
     titre('Tontine');
     if(sit.tontine.length)table({head:[['Rang','Mois','Statut','Date','Montant']],body:sit.tontine.map(t=>[t.rang,MOIS[t.rang],t.statut,fmtDateFR(t.date_paiement),pdfF(t.pot||120000)+' F']),columnStyles:{4:{halign:'right'}}});
@@ -1931,7 +1935,7 @@ const construirePDFGeneral=(jsPDF,logo,data)=>{
   }
   // 3) Prêts en cours + bilan par AG
   doc.addPage();
-  y=tete('PRÊTS EN COURS ET BILAN PAR AG','Pénalités : 10 % du solde par mois de retard, dès 2 mois jour pour jour après l\'AG du prêt ; arrêtées au 31 août pour les prêts d\'avant l\'AG du 05/09');
+  y=tete('PRÊTS EN COURS ET BILAN PAR AG','Pénalités : 10 %/mois de retard. Prêt janv.–août : dès 2 mois après, jusqu\'au 30/09. Prêt sept.–déc. : dès 1 mois après, jusqu\'à la cassation');
   const prets=lignes.flatMap(l=>l.sit.prets.filter(p=>p.total_du>0).map(p=>({nom:l.m.nom,...p}))).sort((a,b)=>b.total_du-a.total_du);
   if(prets.length)y=tab(y,{head:[['Membre','Crédit','Emprunté (AG)','Échéance (AG)','Capital','Remboursé','Solde','Pénalité','Total dû','Statut']],
     body:prets.map(p=>[p.nom,p.type_credit,MOIS[p.mois_emprunt]||'',MOIS[p.mois_limite]||'',pdfF(p.capital),pdfF(p.montant_rembourse||0),pdfF(p.solde),p.penalite?pdfF(p.penalite):'',pdfF(p.total_du),p.statut==='retard'?'En retard':'En cours']),
