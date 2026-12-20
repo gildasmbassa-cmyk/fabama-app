@@ -114,47 +114,6 @@ const telCameroun=(t)=>/^\+237[26][0-9]{8}$/.test(t);
 const afficheTel=(t)=>{const m=/^\+237([0-9]{3})([0-9]{2})([0-9]{2})([0-9]{2})$/.exec(t||'');return m?`+237 ${m[1]} ${m[2]} ${m[3]} ${m[4]}`:(t||'');};
 const AVERT_TEL='Format inhabituel pour un numéro camerounais (+237 6XX XX XX XX). Enregistré tel quel.';
 
-// ─── DONNÉES STATIQUES FABAMA 2026 ───────────────────────────────────────────
-const FABAMA_DATA=()=>`
-ASSOCIATION FABAMA ${ANNEE} — RÈGLES
-- 12 rangs tontine, mise 10 000 FCFA/rang → Pot 120 000 FCFA/mois (rang N = AG du mois N)
-- Taux intérêt prêts : 10 % toute l'année, prélevés à l'AG où le prêt est accordé
-- Sorties d'un mois = capital prêté + aides + tontine versée + kola
-
-FORMAT COMMUNIQUÉ FABAMA :
-Quand on demande un communiqué AG, le rédiger selon ce format officiel :
---- ENTÊTE FABAMA ---
-COMMUNIQUÉ N°XX — AG MENSUELLE FABAMA
-[mois] [année]
-Famille hôte : [NOM FAMILLE]
-Date : [date complète]
-Heure : [heure] précises
-Lieu : [adresse avec repères]
-ORDRE DU JOUR (9 points) :
-1. Ouverture de séance
-2. Lecture et adoption du PV précédent
-3. Cotisations mensuelles
-4. Tontine — bénéficiaire du mois
-5. Point sur les prêts et remboursements
-6. Questions diverses
-7. Annonces et informations
-8. Prochaine réception : [famille suivante]
-9. Clôture
-Signé : MBASSA MBASSA André Gildas Gabin — Secrétaire Général FABAMA
-`;
-
-const aiSystem=(data)=>`Tu es l'Assistant SG de l'association FABAMA. Réponds UNIQUEMENT en français, de façon directe et concise.
-
-${FABAMA_DATA()}
-${contexteIA(data)}
-
-Règles de réponse :
-- Bref et précis. Pas de blabla.
-- Montants toujours en FCFA avec séparateur milliers (ex: 120 000 FCFA)
-- Statuts : ✅ OK / ⚠️ Attention / 🚨 Urgent
-- Pour communiqué AG : format officiel FABAMA complet tel que décrit ci-dessus
-- Tableaux si pertinent`;
-
 // ─── UTILS ────────────────────────────────────────────────────────────────────
 const fmt=(n)=>n!=null?Number(n).toLocaleString('fr-FR'):'—';
 const MOIS=['','Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
@@ -199,29 +158,6 @@ const calcBilans=(data={})=>{
   }
   return out;
 };
-const contexteIA=(data={})=>{
-  const f=n=>Number(n||0).toLocaleString('fr-FR');
-  const {tontine=[],prets=[],reunions=[],reports=[],membres=[]}=data;
-  const L=[];
-  L.push(`DONNÉES AU ${new Date().toLocaleDateString('fr-FR')} (base FABAMA, lues après connexion)`);
-  L.push(`Membres enregistrés : ${membres.length}`);
-  L.push('\nBILAN MENSUEL (Entrées / Sorties / Solde) :');
-  const B=calcBilans(data);let te=0,ts=0;
-  B.forEach(b=>{te+=b.entrees;ts+=b.sorties;L.push(`${MOIS[b.mois]} (AG ${b.date||'?'}) : ${f(b.entrees)} / ${f(b.sorties)} / ${f(b.solde)}${b.beneficiaire?' — tontine : '+b.beneficiaire:''}`);});
-  L.push(`TOTAL : entrées ${f(te)} / sorties ${f(ts)} / solde ${f(te-ts)} FCFA`);
-  L.push('\nRANGS TONTINE :');
-  tontine.forEach(t=>L.push(`Rang ${t.rang} ${MOIS[t.rang]} : ${t.beneficiaire_nom} — ${t.statut}${t.date_paiement?' ('+t.date_paiement+')':''}`));
-  L.push('\nCALENDRIER RÉCEPTION :');
-  L.push(MOIS.slice(1).map((m,i)=>`${m} ${hoteDe(data,i+1)}${agTenue(reunions,i+1)?' ✅':''}`).join(' | '));
-  const nx=prochaineAG(reunions);if(nx<=12)L.push(`Prochaine AG : ${MOIS[nx]}, chez ${hoteDe(data,nx)}`);
-  L.push('\nPRÊTS (capital / remboursé / statut) :');
-  prets.forEach(p=>L.push(`${p.membre_nom} [${statutPret(p)}] — ${p.type_credit} ${f(p.capital)} (${MOIS[p.mois_emprunt]||''}, limite ${MOIS[p.mois_limite]||''}) / remboursé ${f(p.montant_rembourse)} / ${p.statut}${p.notes?' — '+p.notes:''}`));
-  L.push('\nREPORTS IMPAYÉS :');
-  reports.forEach(r=>L.push(`${r.membre_nom} (${r.annee_source}, ${r.type_report}) : reste ${f(r.reste_a_payer)} FCFA`));
-  L.push('\nSYNTHÈSE MEMBRES (Total cotisé / Épargne / Tontine reçue / Emprunts / Présences) :');
-  calcSynthese(data).forEach(m=>L.push(`${m.membre} : ${f(m.total_cotise)} / ${f(m.epargne)} / ${f(m.tontine)} / ${f(m.emprunts)} / ${m.reunions}`));
-  return L.join('\n');
-};
 
 // ── Source unique : hôtes = table calendrier_reception, bénéficiaires = table tontine ──
 const hoteDe=(data,m)=>((data&&data.calendrier)||[]).find(x=>x.mois===m)?.famille_nom||'';
@@ -232,7 +168,7 @@ const moisCourant=()=>{const d=new Date();return (d.getFullYear()-ANNEE)*12+d.ge
 const fmtDateFR=(iso)=>iso?String(iso).slice(0,10).split('-').reverse().join('/'):'';
 // Vraie date d'une AG pour la pastille (mois réel, pas le mois du cycle) : AG d'avril tenue le 02/05 -> « Mai 02 ».
 const jourAG=(iso)=>{if(!iso)return null;const [y,m,d]=String(iso).slice(0,10).split('-');if(!m||!d)return null;return {m:MOIS_COURT[+m]||'',d,court:d+'/'+m};};
-// Bilans affichés = calcul à partir des cotisations + tontine (même formule que l'assistant)
+// Bilans affichés = calcul à partir des cotisations + tontine
 const bilansAffichage=(data)=>calcBilans(data).map(b=>({mois:b.mois,date_reunion:fmtDateFR(b.date),total_entrees:b.entrees,total_sorties:b.sorties,solde_mois:b.solde,beneficiaire_tontine:b.beneficiaire}));
 // ── Échéance des prêts, jour pour jour (règle du SG, 20/12/2026) ──
 // Date d'octroi = date de l'AG où le prêt est accordé.
@@ -1888,125 +1824,6 @@ Secrétaire Général`;
   );
 }
 
-// ─── ASSISTANT IA ─────────────────────────────────────────────────────────────
-function TabAssistant({data={}}){
-  const [messages,setMessages]=useState([]);
-  const [input,setInput]=useState('');
-  const [loading,setLoading]=useState(false);
-  const chatRef=useRef(null);
-  const taRef=useRef(null);
-
-  useEffect(()=>{if(chatRef.current)chatRef.current.scrollTop=chatRef.current.scrollHeight;},[messages]);
-
-  const dernierMois=Math.max(0,...(data.cotisations||[]).map(c=>c.mois||0));
-  const QUICKIES=[
-    {label:'Solde de la caisse',q:'Quel est le solde actuel de la caisse FABAMA ?'},
-    {label:'Prêts en retard',q:'Qui a des prêts en retard de remboursement ?'},
-    {label:'Impayés',q:'Détaille les reports impayés'},
-    {label:'Rangs de tontine',q:'Donne-moi tous les rangs de tontine '+ANNEE+''},
-    {label:'Bilan de l’année',q:'Quel est le bilan financier '+ANNEE+' à ce jour, mois par mois ?'},
-    {label:'Top épargne',q:'Quels sont les 5 membres qui ont le plus épargné en '+ANNEE+' ?'},
-    {label:'Communiqué',q:`Rédige le communiqué officiel de la prochaine AG (${MOIS[Math.min(prochaineAG(data.reunions),12)]} ${ANNEE}, chez ${hoteDe(data,Math.min(prochaineAG(data.reunions),12))})`},
-    {label:`Absents ${MOIS[dernierMois]||''}`.trim(),q:`Quels membres n'ont pas cotisé à l'AG de ${MOIS[dernierMois]||'ce mois'} ${ANNEE} ?`},
-  ];
-
-  const esc=(x)=>String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
-  const renderMarkdown=(t)=>esc(t)
-    .replace(/\*\*(.*?)\*\*/g,'<strong>$1</strong>')
-    .replace(/`(.*?)`/g,'<code>$1</code>')
-    .replace(/\n\n/g,'</p><p>')
-    .replace(/\n/g,'<br>');
-
-  const send=async(text=input)=>{
-    const q=text.trim();
-    if(!q||loading)return;
-    setInput('');
-    if(taRef.current)taRef.current.style.height='auto';
-    const newMsgs=[...messages,{role:'user',content:q}];
-    setMessages(newMsgs);
-    setLoading(true);
-    try{
-      await assurerSession();
-      const r=await fetch('https://qygjxmgfmfnquxvszzqy.supabase.co/functions/v1/claude-proxy',{
-        method:'POST',
-        headers:{'Content-Type':'application/json','apikey':SUPA_KEY,'Authorization':'Bearer '+(_token||'')},
-        body:JSON.stringify({system:aiSystem(data),messages:newMsgs})
-      });
-      const d=await r.json().catch(()=>({}));
-      const reply=d.content?.[0]?.text
-        ||(d.code==='session'||(r.status===401&&!d.code)?'🔒 Session expirée : déconnecte-toi puis reconnecte-toi.'
-        :d.code==='bureau'?'🔒 Assistant réservé au bureau FABAMA.'
-        :'⚠️ '+(typeof d.error==='string'?d.error:(d.error?.message||'Réponse vide du service IA.')));
-      setMessages([...newMsgs,{role:'assistant',content:reply}]);
-    }catch(e){
-      setMessages([...newMsgs,{role:'assistant',content:'🚨 Erreur de connexion. Vérifie ta connexion internet.'}]);
-    }
-    setLoading(false);
-  };
-
-  return(
-    <div className="tab-content">
-      <div className="ai-header">
-        <div className="ai-logo"><Icon n="sparkles"/></div>
-        <div>
-          <h2>Assistant FABAMA</h2>
-          <p>Répond à partir des données de l’application</p>
-        </div>
-        <div className="ai-status"><div className="ai-dot"/>En ligne</div>
-      </div>
-
-      <div className="ai-quickbar">
-        {QUICKIES.map((q,i)=>(
-          <button key={i} className="ai-chip" onClick={()=>send(q.q)}>{q.label}</button>
-        ))}
-      </div>
-
-      <div className="ai-chat">
-        <div className="ai-messages" ref={chatRef}>
-          {messages.length===0&&(
-            <div className="ai-welcome">
-              <div className="sq"><Icon n="sparkles" size="lg"/></div>
-              <p>Je connais les cotisations, la tontine, les prêts et les impayés{dernierMois?<> jusqu’à l’AG de <b>{MOIS[dernierMois]}</b></>:''}.<br/>Pose ta question ou touche un raccourci.</p>
-            </div>
-          )}
-          {messages.map((m,i)=>(
-            <div key={i} className={`ai-msg ${m.role}`}>
-              <div className="ai-avatar">{m.role==='user'?'':<Icon n="sparkles" size="sm"/>}</div>
-              <div className="ai-bubble">
-                {m.role==='assistant'
-                  ?<p dangerouslySetInnerHTML={{__html:renderMarkdown(m.content)}}/>
-                  :m.content
-                }
-              </div>
-            </div>
-          ))}
-          {loading&&(
-            <div className="ai-msg assistant">
-              <div className="ai-avatar"><Icon n="sparkles" size="sm"/></div>
-              <div className="thinking">Analyse… <div className="thinking-dots"><span/><span/><span/></div></div>
-            </div>
-          )}
-        </div>
-        <div className="ai-inputbar">
-          <div className="ai-inputwrap">
-            <textarea
-              ref={taRef}
-              value={input}
-              onChange={e=>{setInput(e.target.value);e.target.style.height='auto';e.target.style.height=Math.min(e.target.scrollHeight,100)+'px'}}
-              onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}}}
-              placeholder="Posez votre question…"
-              rows={1}
-            />
-          </div>
-          <button className="ai-send" onClick={()=>send()} disabled={!input.trim()||loading}>
-            <svg viewBox="0 0 24 24"><path d="M2 21l21-9L2 3v7l15 2-15 2z"/></svg>
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 // ─── APP PRINCIPALE ───────────────────────────────────────────────────────────
 // ─── ESPACE MEMBRE (lecture seule) ────────────────────────────────────────────
 // Toutes les données viennent de la base filtrée par RLS : un membre actif ne reçoit que SES lignes.
@@ -2716,7 +2533,6 @@ function App(){
     {id:'reports',label:'Impayés',icon:'alert',titre:'Impayés'},
     {id:'reception',label:'Réception',icon:'house',titre:'Réception'},
     {id:'communique',label:'Communiqué',icon:'megaphone',titre:'Communiqué'},
-    {id:'assistant',label:'Assistant',icon:'sparkles',titre:'Assistant',ai:true},
     {id:'cloture',label:'Clôture',icon:'lock',titre:"Clôture de l'exercice"},
   ].filter(t=>enArchive()?!['detail','communique','cloture'].includes(t.id):(t.id!=='cloture'||role==='Secrétaire général'));
   const courant=TABS.find(t=>t.id===activeTab)||TABS[0];
@@ -2779,7 +2595,6 @@ function App(){
           {activeTab==='reports'&&<TabReports data={data} role={role} onSaved={()=>loadData(auth,{silent:true})}/>}
           {activeTab==='reception'&&<TabReception data={data}/>}
           {activeTab==='communique'&&!enArchive()&&<TabCommunique data={data} onSaved={()=>loadData(auth,{silent:true})}/>}
-          {activeTab==='assistant'&&<TabAssistant data={data}/>}
         </>
       )}
       </main>
