@@ -230,6 +230,8 @@ const beneficiaireDe=(data,m)=>((data&&data.tontine)||[]).find(x=>x.rang===m)?.b
 // Mois écoulés depuis janvier de l'exercice : décembre = 12, janvier suivant = 13… (retards et pénalités continuent après le 31/12).
 const moisCourant=()=>{const d=new Date();return (d.getFullYear()-ANNEE)*12+d.getMonth()+1;};
 const fmtDateFR=(iso)=>iso?String(iso).slice(0,10).split('-').reverse().join('/'):'';
+// Vraie date d'une AG pour la pastille (mois réel, pas le mois du cycle) : AG d'avril tenue le 02/05 -> « Mai 02 ».
+const jourAG=(iso)=>{if(!iso)return null;const [y,m,d]=String(iso).slice(0,10).split('-');if(!m||!d)return null;return {m:MOIS_COURT[+m]||'',d,court:d+'/'+m};};
 // Bilans affichés = calcul à partir des cotisations + tontine (même formule que l'assistant)
 const bilansAffichage=(data)=>calcBilans(data).map(b=>({mois:b.mois,date_reunion:fmtDateFR(b.date),total_entrees:b.entrees,total_sorties:b.sorties,solde_mois:b.solde,beneficiaire_tontine:b.beneficiaire}));
 // ── Échéance des prêts, jour pour jour (règle du SG, 20/12/2026) ──
@@ -962,7 +964,9 @@ function TabDashboard({data,setActiveTab}){
   const reports=data.reports||[];
   const impayes=reports.reduce((s,r)=>s+(r.reste_a_payer||0),0); // reports impayés (table reports_impayes)
   const impayesNoms=[...new Set(reports.filter(r=>(r.reste_a_payer||0)>0).map(r=>r.membre_nom))].join(' · ');
-  const pretsEnRetard=prets.filter(p=>statutPret(p)==='retard').length;
+  const retards=prets.map(detailPret).filter(p=>p.statut==='retard');
+  const pretsEnRetard=retards.length;
+  const retardCapital=retards.reduce((s,p)=>s+p.solde,0),retardPenalites=retards.reduce((s,p)=>s+p.penalite,0);
   const dernierRang=[...(data.tontine||[])].filter(t=>t.statut==='Reçu').sort((a,b)=>b.rang-a.rang)[0];
 
   // ── Prochaine réunion (mois suivant le dernier tenu) ──
@@ -1052,9 +1056,9 @@ function TabDashboard({data,setActiveTab}){
           <div className="alert-dot red"/>
           <div className="alert-info">
             <div className="alert-info-title">{pretsEnRetard} prêt{pretsEnRetard>1?'s':''} en retard</div>
-            <div className="alert-info-sub">{[...new Set(prets.filter(p=>statutPret(p)==='retard').map(p=>p.membre_nom))].join(' · ')||'—'}</div>
+            <div className="alert-info-sub">{pretsEnRetard?`Capital ${fmt(retardCapital)} F + pénalités ${fmt(retardPenalites)} F`:'—'}</div>
           </div>
-          <div className="alert-amount">{fmt(prets.filter(p=>statutPret(p)==='retard').reduce((s,p)=>s+Math.max(0,(p.capital||0)-(p.montant_rembourse||0)),0))} F</div>
+          <div className="alert-amount">{fmt(retardCapital+retardPenalites)} F</div>
         </div>
         <div className="alert-item">
           <div className="alert-dot green"/>
@@ -1073,8 +1077,7 @@ function TabDashboard({data,setActiveTab}){
       </div>
       <div className="next-meeting">
         <div className="next-meeting-badge">
-          <div className="next-meeting-month">{prochainNom?.slice(0,3)}</div>
-          <div className="next-meeting-day">—</div>
+          {(()=>{const r=reunions.find(x=>x.mois===prochainMois),j=jourAG(r&&r.date_reunion);return <><div className="next-meeting-month">{j?j.m:prochainNom?.slice(0,3)}</div><div className="next-meeting-day">{j?j.d:'—'}</div></>;})()}
         </div>
         <div className="next-meeting-info">
           <div className="next-meeting-title">AG {prochainNom} {ANNEE}</div>
@@ -1345,12 +1348,13 @@ function TabPrets({data}){
   }).sort((a,b)=>({retard:0,encours:1,solde:2}[a.statut]-{retard:0,encours:1,solde:2}[b.statut])||b.total_du-a.total_du);
   const nb={retard:liste.filter(p=>p.statut==='retard').length,encours:liste.filter(p=>p.statut==='encours').length,solde:liste.filter(p=>p.statut==='solde').length};
   const totalDu=liste.reduce((s,p)=>s+(p.total_du||0),0);
+  const totalCapital=liste.reduce((s,p)=>s+(p.statut==='solde'?0:p.solde),0),totalPen=liste.reduce((s,p)=>s+(p.penalite||0),0);
   const vus=liste.filter(p=>filtre==='tous'||(filtre==='actifs'?p.statut!=='solde':p.statut===filtre));
   const reportsTotal=(data.reports||[]).reduce((s,r)=>s+(r.reste_a_payer||0),0);
   return(
     <div className="tab-content">
       <div className="stats c3">
-        <Stat wide label="Total dû en cours" value={fmt(totalDu)} unit="F" tone="danger" icon="loan" hint="Capital restant + pénalités de retard"/>
+        <Stat wide label="Total dû en cours" value={fmt(totalDu)} unit="F" tone="danger" icon="loan" hint={`Capital restant ${fmt(totalCapital)} F + pénalités ${fmt(totalPen)} F`}/>
         <Stat label="En retard" value={nb.retard} tone={nb.retard?'danger':''} icon="alert"/>
         <Stat label="Dans les délais" value={nb.encours} tone="brand" icon="clock"/>
       </div>
@@ -1374,7 +1378,7 @@ function TabPrets({data}){
           </div>
           <div className="loan-mid">
             <div className="loan-line" style={{marginBottom:6}}><span>Remboursé <b>{fmt(p.rembourse)} F</b> sur {fmt(p.capital)} F</span><span>{p.capital?Math.min(100,Math.round(p.rembourse/p.capital*100)):0} %</span></div>
-            <Progress value={p.rembourse} max={p.capital} tone={p.statut==='retard'?'danger':''}/>
+            <Progress value={p.rembourse} max={p.capital}/>
           </div>
           {p.statut!=='solde'&&(
             <div className="loan-foot">
@@ -1412,7 +1416,8 @@ function TabReunions({data}){
       <div className="list">
         {MOIS.slice(1).map((m,i)=>{
           const r=liste.find(x=>x.mois===i+1);
-          const d=r&&r.date_reunion?r.date_reunion.split('/')[0]:'';
+          const fr=r&&r.date_reunion?r.date_reunion.split('/'):null;
+          const j=fr&&fr.length===3?{m:MOIS_COURT[+fr[1]]||'',d:fr[0],court:fr[0]+'/'+fr[1]}:null;
           if(!r)return(
             <div className="row muted" key={i}>
               <div className={`date-block ${i+1===next?'gold':'muted'}`}><div className="m">{MOIS_COURT[i+1]}</div><div className="d">—</div></div>
@@ -1422,10 +1427,10 @@ function TabReunions({data}){
           );
           return(
             <div className="row" key={i}>
-              <div className="date-block"><div className="m">{MOIS_COURT[i+1]}</div><div className="d">{d||'—'}</div></div>
+              <div className="date-block"><div className="m">{j?j.m:MOIS_COURT[i+1]}</div><div className="d">{j?j.d:'—'}</div></div>
               <div className="row-main">
                 <div className="row-title">{m}</div>
-                <div className="row-sub">{r.beneficiaire_tontine?<>Tontine : {r.beneficiaire_tontine}</>:'AG tenue'}</div>
+                <div className="row-sub">{j?`AG du ${j.court}`:'AG tenue'}{r.beneficiaire_tontine?<> · Tontine : {r.beneficiaire_tontine}</>:''}</div>
               </div>
               <div className="row-right">
                 <Amt v={r.solde_mois} tone={r.solde_mois>=0?'pos':'neg'}/>
@@ -1720,7 +1725,7 @@ function TabReception({data={}}){
     <div className="tab-content">
       {n?(
         <div className="next-meeting">
-          <div className="next-meeting-badge"><div className="next-meeting-month">{MOIS_COURT[n.m]}</div><div className="next-meeting-day">{n.date?fmtDateFR(n.date).slice(0,2):'—'}</div></div>
+          <div className="next-meeting-badge"><div className="next-meeting-month">{jourAG(n.date)?jourAG(n.date).m:MOIS_COURT[n.m]}</div><div className="next-meeting-day">{jourAG(n.date)?jourAG(n.date).d:'—'}</div></div>
           <div className="next-meeting-info">
             <div className="next-meeting-sub">Prochaine réception</div>
             <div className="next-meeting-title">{n.hote}</div>
@@ -1732,10 +1737,10 @@ function TabReception({data={}}){
       <div className="list">
         {cal.map(c=>(
           <div className={`row${c.statut===''||c.statut==='libre'?' muted':''}`} key={c.m}>
-            <div className={`date-block ${c.statut==='done'?'':c.statut==='next'?'gold':'muted'}`}><div className="m">{MOIS_COURT[c.m]}</div><div className="d">{c.date&&c.statut==='done'?fmtDateFR(c.date).slice(0,2):'—'}</div></div>
+            <div className={`date-block ${c.statut==='done'?'':c.statut==='next'?'gold':'muted'}`}><div className="m">{c.date&&c.statut==='done'&&jourAG(c.date)?jourAG(c.date).m:MOIS_COURT[c.m]}</div><div className="d">{c.date&&c.statut==='done'&&jourAG(c.date)?jourAG(c.date).d:'—'}</div></div>
             <div className="row-main">
               <div className="row-title">{c.hote==='LIBRE'?'Mois libre':c.hote}</div>
-              <div className="row-sub">{c.lieu||(c.date?`AG du ${fmtDateFR(c.date)}`:`${c.mois} ${ANNEE}`)}</div>
+              <div className="row-sub">{c.date?`AG du ${fmtDateFR(c.date)}${c.lieu?' · '+c.lieu:''}`:(c.lieu||`${c.mois} ${ANNEE}`)}</div>
             </div>
             {c.statut==='done'?<Chip tone="ok" icon="check">Tenue</Chip>:c.statut==='next'?<Chip tone="warn" icon="pin">Prochaine</Chip>:c.statut==='libre'?<Chip>Libre</Chip>:<Chip>À venir</Chip>}
           </div>
