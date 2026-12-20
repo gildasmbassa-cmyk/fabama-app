@@ -4,14 +4,31 @@ const {useState,useEffect,useRef,useCallback}=React;
 const SUPA_URL='https://qygjxmgfmfnquxvszzqy.supabase.co';
 const SUPA_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF5Z2p4bWdmbWZucXV4dnN6enF5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU2NjIwMjIsImV4cCI6MjEwMTIzODAyMn0.BKg5Ty-SfAeNw5LJDsNeXdeB7B_rWXmRl6l7ksH28Ow';
 
-let _token=null,_userId=null,_userEmail=null;
-const CACHE_KEY='fabama_cache_2026';
+let _token=null,_refresh=null,_exp=0,_userId=null,_userEmail=null;
+const MSG_SESSION='Session expirée : déconnectez-vous puis reconnectez-vous.';
+// Renouvelle le jeton de connexion (valable ~1 h) avec le refresh_token, une seule fois à la fois.
+let _renouv=null;
+function renouvelerSession(){
+  if(!_refresh)return Promise.resolve(false);
+  if(!_renouv)_renouv=fetch(SUPA_URL+'/auth/v1/token?grant_type=refresh_token',{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPA_KEY},body:JSON.stringify({refresh_token:_refresh})})
+    .then(r=>r.ok?r.json():null).then(d=>{if(d&&d.access_token){_token=d.access_token;_refresh=d.refresh_token||_refresh;_exp=Date.now()+(d.expires_in||3600)*1000;return true;}return false;})
+    .catch(()=>false).finally(()=>{_renouv=null;});
+  return _renouv;
+}
+async function assurerSession(){if(_token&&_refresh&&Date.now()>_exp-120000)await renouvelerSession();}
+let ANNEE=2026; // exercice en cours, relu en base (exercice_courant) à la connexion
+const cacheKey=()=>'fabama_cache_'+ANNEE;
 
-async function supaFetch(path,opts={}){
+async function supaFetch(path,opts={},_rejoue=false){
+  if(!_rejoue)await assurerSession();
   const headers={'Content-Type':'application/json','apikey':SUPA_KEY,'Prefer':'return=representation',...(opts.headers||{})};
   if(_token) headers['Authorization']='Bearer '+_token;
   const r=await fetch(SUPA_URL+path,{...opts,headers});
-  if(!r.ok){const e=await r.json().catch(()=>({}));throw new Error(e.message||r.statusText)}
+  if(r.status===401&&_token&&!_rejoue){
+    if(await renouvelerSession())return supaFetch(path,opts,true);
+    throw new Error(MSG_SESSION);
+  }
+  if(!r.ok){const e=await r.json().catch(()=>({}));throw new Error(/jwt expired/i.test(e.message||'')?MSG_SESSION:(e.message||r.statusText))}
   return r.status===204?null:r.json();
 }
 
@@ -40,17 +57,17 @@ const supa={
   auth:{
     signInWithPassword:async({email,password})=>{
       const d=await supaFetch('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email,password}),headers:{'Content-Type':'application/json','apikey':SUPA_KEY}});
-      _token=d.access_token;_userId=d.user?.id;_userEmail=d.user?.email;
+      _token=d.access_token;_refresh=d.refresh_token||null;_exp=Date.now()+(d.expires_in||3600)*1000;_userId=d.user?.id;_userEmail=d.user?.email;
       return {data:{user:d.user},error:null};
     },
-    signOut:()=>{_token=null;_userId=null;_userEmail=null;return Promise.resolve()},
+    signOut:()=>{_token=null;_refresh=null;_exp=0;_userId=null;_userEmail=null;return Promise.resolve()},
     getUser:()=>Promise.resolve({data:{user:_userId?{id:_userId,email:_userEmail}:null}}),
   }
 };
 
 // ─── DONNÉES STATIQUES FABAMA 2026 ───────────────────────────────────────────
-const FABAMA_DATA=`
-ASSOCIATION FABAMA 2026 — RÈGLES
+const FABAMA_DATA=()=>`
+ASSOCIATION FABAMA ${ANNEE} — RÈGLES
 - 12 rangs tontine, mise 10 000 FCFA/rang → Pot 120 000 FCFA/mois (rang N = AG du mois N)
 - Taux intérêt prêts : 10% janv–sept / 0% oct–déc ; intérêts payés à l'AG où le prêt est accordé
 - Sorties d'un mois = capital prêté + aides + tontine versée + kola
@@ -79,7 +96,7 @@ Signé : MBASSA MBASSA André Gildas Gabin — Secrétaire Général FABAMA
 
 const aiSystem=(data)=>`Tu es l'Assistant SG de l'association FABAMA. Réponds UNIQUEMENT en français, de façon directe et concise.
 
-${FABAMA_DATA}
+${FABAMA_DATA()}
 ${contexteIA(data)}
 
 Règles de réponse :
@@ -161,7 +178,8 @@ const contexteIA=(data={})=>{
 const hoteDe=(data,m)=>((data&&data.calendrier)||[]).find(x=>x.mois===m)?.famille_nom||'';
 const lieuDe=(data,m)=>((data&&data.calendrier)||[]).find(x=>x.mois===m)?.lieu||'';
 const beneficiaireDe=(data,m)=>((data&&data.tontine)||[]).find(x=>x.rang===m)?.beneficiaire_nom||'';
-const moisCourant=()=>{const d=new Date();return d.getFullYear()>2026?13:d.getMonth()+1;};
+// Mois écoulés depuis janvier de l'exercice : décembre = 12, janvier suivant = 13… (retards et pénalités continuent après le 31/12).
+const moisCourant=()=>{const d=new Date();return (d.getFullYear()-ANNEE)*12+d.getMonth()+1;};
 const fmtDateFR=(iso)=>iso?String(iso).slice(0,10).split('-').reverse().join('/'):'';
 // Bilans affichés = calcul à partir des cotisations + tontine (même formule que l'assistant)
 const bilansAffichage=(data)=>calcBilans(data).map(b=>({mois:b.mois,date_reunion:fmtDateFR(b.date),total_entrees:b.entrees,total_sorties:b.sorties,solde_mois:b.solde,beneficiaire_tontine:b.beneficiaire}));
@@ -644,6 +662,8 @@ const MSG_IDENTIFIANTS='Identifiants incorrects. Vérifiez vos informations puis
 const MSG_INACTIF="Votre compte membre n'est pas actuellement actif. Veuillez contacter le Bureau.";
 const normCode=(v)=>{const s=String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'');const m=s.match(/^FBM0*(\d{1,3})$/);return m?'FBM'+m[1].padStart(3,'0'):s;};
 const statutCompte=()=>supaFetch('/rest/v1/rpc/statut_compte',{method:'POST',body:'{}'});
+// Exercice en cours = dernière année de la table annees (fonction exercice_courant).
+const chargerExercice=async()=>{try{const a=Number(await supaFetch('/rest/v1/rpc/exercice_courant',{method:'POST',body:'{}'}));if(a>2000&&a<2100){ANNEE=a;ASSO.annee=a;}}catch(e){}};
 
 function Login({onLogin,message}){
   const [espace,setEspace]=useState(null);   // choix sur l'écran d'accueil
@@ -836,7 +856,7 @@ function Login({onLogin,message}){
           <span><Icon n="chart" size="xs"/>Suivi</span><i aria-hidden="true">·</i>
           <span><Icon n="users" size="xs"/>Solidarité</span>
         </div>
-        <p>© 2026 FABAMA — Famille Bafia de Maroua</p>
+        <p>© {ANNEE} FABAMA — Famille Bafia de Maroua</p>
       </footer>
     </div>
   );
@@ -886,7 +906,7 @@ function TabDashboard({data,setActiveTab}){
       <div className="hero-card">
         <div className="hero-label">Solde disponible</div>
         <div className="hero-amount">{fmt(solde)}</div>
-        <div className="hero-sub">FCFA · Tontine FABAMA 2026</div>
+        <div className="hero-sub">FCFA · Tontine FABAMA {ANNEE}</div>
         <div className="hero-row">
           <div className="hero-item">
             <div className="hero-item-label">↑ Entrées</div>
@@ -971,7 +991,7 @@ function TabDashboard({data,setActiveTab}){
           <div className="next-meeting-day">—</div>
         </div>
         <div className="next-meeting-info">
-          <div className="next-meeting-title">AG {prochainNom} 2026</div>
+          <div className="next-meeting-title">AG {prochainNom} {ANNEE}</div>
           <div className="next-meeting-sub">Famille hôte : {hoteDe(data,prochainMois)||'À confirmer'}</div>
           <div className="next-meeting-tag">{(()=>{const r=reunions.find(x=>x.mois===prochainMois);return r&&r.date_reunion?`AG du ${fmtDateFR(r.date_reunion)}`:'Date à confirmer';})()}</div>
         </div>
@@ -979,7 +999,7 @@ function TabDashboard({data,setActiveTab}){
 
       {/* Graphique activité */}
       <div className="section-header">
-        <span className="section-title">Activité financière 2026</span>
+        <span className="section-title">Activité financière {ANNEE}</span>
       </div>
       <div className="chart-card">
         <div className="chart-legend">
@@ -1002,7 +1022,7 @@ function TabDashboard({data,setActiveTab}){
           })}
         </div>
         <div style={{display:'flex',justifyContent:'space-between',marginTop:8,paddingTop:10,borderTop:'1px solid var(--border)'}}>
-          <div style={{fontSize:12,color:'var(--muted)'}}>Bilan Jan–Aoû 2026</div>
+          <div style={{fontSize:12,color:'var(--muted)'}}>Bilan {ANNEE} à ce jour</div>
           <div style={{fontSize:14,fontWeight:800,color:'var(--green)'}}>{fmt(solde)} FCFA</div>
         </div>
       </div>
@@ -1021,8 +1041,8 @@ function TabMembres({data,role}){
   const [pdfEnCours,lancerPDF]=useExportPDF();
   const pdfUn=(m)=>lancerPDF(data,[m],nomFichier(m.nom));
   const avecMvt=filtres.filter(m=>aDesMouvements(data,m));
-  const pdfGeneral=()=>lancerPDF(data,[],'Fabama_Situation_Generale_2026',true);
-  const pdfTous=()=>avecMvt.length?lancerPDF(data,avecMvt,'Fabama_Situations_Membres_2026'):window.alert('Aucun membre avec des mouvements en 2026 dans cette liste.');
+  const pdfGeneral=()=>lancerPDF(data,[],'Fabama_Situation_Generale_'+ANNEE+'',true);
+  const pdfTous=()=>avecMvt.length?lancerPDF(data,avecMvt,'Fabama_Situations_Membres_'+ANNEE+''):window.alert('Aucun membre avec des mouvements en '+ANNEE+' dans cette liste.');
   const BUREAU=['Président','Trésorière','Trésorier','Secrétaire général'];
   return(
     <div className="tab-content">
@@ -1049,7 +1069,7 @@ function TabMembres({data,role}){
                   {m.statut&&m.statut!=='actif'&&<Chip tone={m.statut==='debiteur'?'danger':'neutral'}>{m.statut}</Chip>}
                 </div>
               </div>
-              <button className="icon-btn" onClick={()=>pdfUn(m)} disabled={pdfEnCours} title="Situation 2026 en PDF" aria-label={`Télécharger la situation de ${m.nom} en PDF`}><Icon n="download" size="sm"/></button>
+              <button className="icon-btn" onClick={()=>pdfUn(m)} disabled={pdfEnCours} title={`Situation ${ANNEE} en PDF`} aria-label={`Télécharger la situation de ${m.nom} en PDF`}><Icon n="download" size="sm"/></button>
               {m.telephone&&<a className="icon-btn" href={`tel:${m.telephone}`} aria-label={`Appeler ${m.nom}`}><Icon n="phone" size="sm"/></a>}
             </div>
           ))}
@@ -1075,7 +1095,7 @@ function TabTontine({data}){
   return(
     <div className="tab-content">
       <div className="band">
-        <div className="k">Tontine 2026</div>
+        <div className="k">Tontine {ANNEE}</div>
         <div className="v">{nbRecu} / {total}<small>rangs versés</small></div>
         <Progress value={nbRecu} max={total}/>
         <div className="band-row">
@@ -1104,7 +1124,7 @@ function TabTontine({data}){
               <div className={`rank ${st}`}>{r.rang}</div>
               <div className="row-main">
                 <div className="row-title">{r.beneficiaire}</div>
-                <div className="row-sub">{r.mois} 2026{r.date?` · versé le ${fmtDateFR(r.date)}`:''}</div>
+                <div className="row-sub">{r.mois} {ANNEE}{r.date?` · versé le ${fmtDateFR(r.date)}`:''}</div>
               </div>
               {st==='done'?<Chip tone="ok" icon="check">Reçu</Chip>:st==='next'?<Chip tone="warn" icon="clock">Prochain</Chip>:<Chip>À venir</Chip>}
             </div>
@@ -1189,7 +1209,7 @@ function TabReunions({data}){
   return(
     <div className="tab-content">
       <div className="band">
-        <div className="k">Bilan 2026 · {liste.length} AG</div>
+        <div className="k">Bilan {ANNEE} · {liste.length} AG</div>
         <div className="v">{fmt(total_e-total_s)}<small>F de solde</small></div>
         <div className="band-row">
           <div><div className="l">Entrées</div><div className="n up">+{fmt(total_e)} F</div></div>
@@ -1251,7 +1271,7 @@ function TabDetailAG({data,onSaved}){
   const saveToSupabase=async()=>{
     setSaving(true);setSaveMsg('');
     try{
-      const annee=2026;
+      const annee=ANNEE;
       // Mise à jour ligne par ligne (jamais de suppression) : clé unique année + mois + membre.
       // Le total est recalculé par la base ; les colonnes absentes du formulaire (inscription, secours, timbres…) sont conservées.
       const idParNom=Object.fromEntries((data.membres||[]).map(m=>[m.nom,m.id]));
@@ -1302,7 +1322,7 @@ function TabDetailAG({data,onSaved}){
     <div className="tab-content">
       <div className="toolbar">
         <select className="select" style={{flex:1}} value={moisSel} onChange={e=>{setMoisSel(Number(e.target.value));setMode('voir');setSaveMsg('');}} aria-label="Mois de l'AG">
-          {MOIS.slice(1).map((m,i)=><option key={i} value={i+1}>AG {m} 2026</option>)}
+          {MOIS.slice(1).map((m,i)=><option key={i} value={i+1}>AG {m} {ANNEE}</option>)}
         </select>
         <button className="icon-btn" onClick={exportXL} title="Exporter le récapitulatif en Excel" aria-label="Exporter le récapitulatif de l'AG en Excel" disabled={!cotsMonth.length||xlEnCours}><Icon n="download"/></button>
       </div>
@@ -1341,7 +1361,7 @@ function TabDetailAG({data,onSaved}){
 
       {mode==='saisir'&&(
         <>
-          <Alert type="warn">Saisie de l’AG de <b>{MOIS[moisSel]} 2026</b>. Touche un membre pour entrer ses montants, puis enregistre.</Alert>
+          <Alert type="warn">Saisie de l’AG de <b>{MOIS[moisSel]} {ANNEE}</b>. Touche un membre pour entrer ses montants, puis enregistre.</Alert>
           <div className="toolbar">
             <label className="search"><Icon n="search" size="sm"/><input placeholder="Trouver un membre" value={filtre} onChange={e=>setFiltre(e.target.value)} aria-label="Trouver un membre"/></label>
           </div>
@@ -1479,15 +1499,15 @@ function TabReception({data={}}){
             <div className="next-meeting-tag">{n.date?`AG du ${fmtDateFR(n.date)}`:'Date à confirmer'}{n.lieu?` · ${n.lieu}`:''}</div>
           </div>
         </div>
-      ):reunions.length?<Alert type="success">Toutes les AG 2026 sont tenues.</Alert>:null}
-      <Sec title="Calendrier 2026"/>
+      ):reunions.length?<Alert type="success">Toutes les AG {ANNEE} sont tenues.</Alert>:null}
+      <Sec title={`Calendrier ${ANNEE}`}/>
       <div className="list">
         {cal.map(c=>(
           <div className={`row${c.statut===''||c.statut==='libre'?' muted':''}`} key={c.m}>
             <div className={`date-block ${c.statut==='done'?'':c.statut==='next'?'gold':'muted'}`}><div className="m">{MOIS_COURT[c.m]}</div><div className="d">{c.date&&c.statut==='done'?fmtDateFR(c.date).slice(0,2):'—'}</div></div>
             <div className="row-main">
               <div className="row-title">{c.hote==='LIBRE'?'Mois libre':c.hote}</div>
-              <div className="row-sub">{c.lieu||(c.date?`AG du ${fmtDateFR(c.date)}`:`${c.mois} 2026`)}</div>
+              <div className="row-sub">{c.lieu||(c.date?`AG du ${fmtDateFR(c.date)}`:`${c.mois} ${ANNEE}`)}</div>
             </div>
             {c.statut==='done'?<Chip tone="ok" icon="check">Tenue</Chip>:c.statut==='next'?<Chip tone="warn" icon="pin">Prochaine</Chip>:c.statut==='libre'?<Chip>Libre</Chip>:<Chip>À venir</Chip>}
           </div>
@@ -1519,8 +1539,8 @@ function TabCommunique({data={},onSaved}){
     if(!date){setSaveMsg('');return;}
     if(date===dateDB(mois)){setSaveMsg('📌 Date de l\'AG déjà enregistrée');return;}
     try{
-      await supaFetch(`/rest/v1/reunions?annee=eq.2026&mois=eq.${mois}`,{method:'PATCH',body:JSON.stringify({date_reunion:date})});
-      if(lieu&&lieu!==lieuDe(data,mois)){await supaFetch(`/rest/v1/calendrier_reception?annee=eq.2026&mois=eq.${mois}`,{method:'PATCH',body:JSON.stringify({lieu})}).catch(()=>{});}
+      await supaFetch(`/rest/v1/reunions?annee=eq.${ANNEE}&mois=eq.${mois}`,{method:'PATCH',body:JSON.stringify({date_reunion:date})});
+      if(lieu&&lieu!==lieuDe(data,mois)){await supaFetch(`/rest/v1/calendrier_reception?annee=eq.${ANNEE}&mois=eq.${mois}`,{method:'PATCH',body:JSON.stringify({lieu})}).catch(()=>{});}
       setSaveMsg(`✅ Date de l'AG ${MOIS[mois]} enregistrée (${formatDate(date)}). Mise à jour automatique après cette date.`);
       onSaved&&onSaved();
     }catch(e){setSaveMsg('⚠️ Date non enregistrée : '+e.message);}
@@ -1537,13 +1557,13 @@ function TabCommunique({data={},onSaved}){
     const m=MOIS[mois];
     const prochainHote=mois<12&&hoteDe(data,mois+1)?`${hoteDe(data,mois+1)} (${MOIS[mois+1]})`:'À confirmer';
     const dateStr=formatDate(date);
-    const num=`N°${String(mois).padStart(2,'0')}/2026`;
+    const num=`N°${String(mois).padStart(2,'0')}/${ANNEE}`;
 
     const t=
 `FAMILLE BAFIA DE MAROUA (FABAMA)
 Famille Bafia de l'Extrême-Nord
 
-📢 COMMUNIQUÉ – AG ${m.toUpperCase()} 2026
+📢 COMMUNIQUÉ – AG ${m.toUpperCase()} ${ANNEE}
 
 Chers membres, vous êtes invités à notre Assemblée Générale Ordinaire mensuelle, qui se tiendra ce mois-ci chez notre famille hôte du mois : ${hote}.
 
@@ -1587,7 +1607,7 @@ Secrétaire Général`;
       <div className="card">
         <div className="form-row">
           <div className="field"><label htmlFor="cq-mois">Mois de l’AG</label>
-            <select id="cq-mois" value={mois} onChange={e=>changeMois(Number(e.target.value))}>{MOIS.slice(1).map((m,i)=><option key={i} value={i+1}>{m} 2026</option>)}</select></div>
+            <select id="cq-mois" value={mois} onChange={e=>changeMois(Number(e.target.value))}>{MOIS.slice(1).map((m,i)=><option key={i} value={i+1}>{m} {ANNEE}</option>)}</select></div>
           <div className="field"><label htmlFor="cq-date">Date</label><input id="cq-date" type="date" lang="fr" value={date} onChange={e=>setDate(e.target.value)}/></div>
         </div>
         <div className="form-row">
@@ -1630,14 +1650,15 @@ function TabAssistant({data={}}){
     {label:'Solde de la caisse',q:'Quel est le solde actuel de la caisse FABAMA ?'},
     {label:'Prêts en retard',q:'Qui a des prêts en retard de remboursement ?'},
     {label:'Impayés',q:'Détaille les reports impayés'},
-    {label:'Rangs de tontine',q:'Donne-moi tous les rangs de tontine 2026'},
-    {label:'Bilan de l’année',q:'Quel est le bilan financier 2026 à ce jour, mois par mois ?'},
-    {label:'Top épargne',q:'Quels sont les 5 membres qui ont le plus épargné en 2026 ?'},
-    {label:'Communiqué',q:`Rédige le communiqué officiel de la prochaine AG (${MOIS[Math.min(prochaineAG(data.reunions),12)]} 2026, chez ${hoteDe(data,Math.min(prochaineAG(data.reunions),12))})`},
-    {label:`Absents ${MOIS[dernierMois]||''}`.trim(),q:`Quels membres n'ont pas cotisé à l'AG de ${MOIS[dernierMois]||'ce mois'} 2026 ?`},
+    {label:'Rangs de tontine',q:'Donne-moi tous les rangs de tontine '+ANNEE+''},
+    {label:'Bilan de l’année',q:'Quel est le bilan financier '+ANNEE+' à ce jour, mois par mois ?'},
+    {label:'Top épargne',q:'Quels sont les 5 membres qui ont le plus épargné en '+ANNEE+' ?'},
+    {label:'Communiqué',q:`Rédige le communiqué officiel de la prochaine AG (${MOIS[Math.min(prochaineAG(data.reunions),12)]} ${ANNEE}, chez ${hoteDe(data,Math.min(prochaineAG(data.reunions),12))})`},
+    {label:`Absents ${MOIS[dernierMois]||''}`.trim(),q:`Quels membres n'ont pas cotisé à l'AG de ${MOIS[dernierMois]||'ce mois'} ${ANNEE} ?`},
   ];
 
-  const renderMarkdown=(t)=>t
+  const esc=(x)=>String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const renderMarkdown=(t)=>esc(t)
     .replace(/\*\*(.*?)\*\*/g,'<strong>$1</strong>')
     .replace(/`(.*?)`/g,'<code>$1</code>')
     .replace(/\n\n/g,'</p><p>')
@@ -1652,6 +1673,7 @@ function TabAssistant({data={}}){
     setMessages(newMsgs);
     setLoading(true);
     try{
+      await assurerSession();
       const r=await fetch('https://qygjxmgfmfnquxvszzqy.supabase.co/functions/v1/claude-proxy',{
         method:'POST',
         headers:{'Content-Type':'application/json','apikey':SUPA_KEY,'Authorization':'Bearer '+(_token||'')},
@@ -1761,7 +1783,7 @@ const situationMembre=(d)=>{
     tontine,tontineRecue:tontine.filter(t=>t.statut==='Reçu').reduce((s,t)=>s+(t.pot||120000),0),
   };
 };
-const nomFichier=(nom)=>'Fabama_Situation_Membre_'+String(nom||'Membre').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Za-z0-9]+/g,'_').replace(/^_|_$/g,'')+'_2026';
+const nomFichier=(nom)=>'Fabama_Situation_Membre_'+String(nom||'Membre').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Za-z0-9]+/g,'_').replace(/^_|_$/g,'')+'_'+ANNEE+'';
 
 // ══ PDF DES SITUATIONS (bureau) : téléchargement direct d'un membre ou de tous ══
 let _jspdfP=null;
@@ -1799,15 +1821,15 @@ const construirePDFSituations=(jsPDF,logo,data,liste)=>{
     if(img){doc.addImage(img,'PNG',M,9,20,20);doc.addImage(img,'PNG',W-M-20,9,20,20);}
     doc.setFont('helvetica','bold').setFontSize(14).setTextColor(...VERT).text('FAMILLE BAFIA DE MAROUA (FABAMA)',W/2,15,{align:'center'});
     doc.setFont('helvetica','normal').setFontSize(8).setTextColor(90).text('Plateforme de Gestion des Membres et des Cotisations',W/2,20.5,{align:'center'});
-    doc.setFont('helvetica','bold').setFontSize(11).setTextColor(20).text('SITUATION DU MEMBRE — EXERCICE 2026',W/2,27,{align:'center'});
+    doc.setFont('helvetica','bold').setFontSize(11).setTextColor(20).text('SITUATION DU MEMBRE — EXERCICE '+ANNEE+'',W/2,27,{align:'center'});
     doc.setDrawColor(...VERT).setLineWidth(0.6).line(M,32,W-M,32);
     y=37;
     const statut=m.statut==='actif'?'Actif':String(m.statut||'').replace(/^./,x=>x.toUpperCase());
-    table({theme:'plain',body:[['Membre',m.nom,'ID membre',m.code_membre||'—'],['Fonction',m.role||'Membre','Statut',statut],['Édité le',edite,'Situation arrêtée à','AG de '+(MOIS[dernierMois]||'—')+' 2026']],
+    table({theme:'plain',body:[['Membre',m.nom,'ID membre',m.code_membre||'—'],['Fonction',m.role||'Membre','Statut',statut],['Édité le',edite,'Situation arrêtée à','AG de '+(MOIS[dernierMois]||'—')+' '+ANNEE+'']],
       styles:{fontSize:9,cellPadding:1.2},columnStyles:{0:{fontStyle:'bold',cellWidth:24},2:{fontStyle:'bold',cellWidth:38}}});
     const verseTontine=c.reduce((a,x)=>a+(x.tontine_versee||0),0),reste=sit.pretsDu+sit.impayes;
     titre('Récapitulatif');
-    table({styles:{fontSize:8,cellPadding:0.9,lineColor:[200,210,200],lineWidth:0.2,textColor:30},body:[['Total versé en 2026',pdfF(sit.verse)+' F'],['dont épargne',pdfF(sit.epargne)+' F'],['dont loto',pdfF(sit.loto)+' F'],['dont mises de tontine',pdfF(verseTontine)+' F'],
+    table({styles:{fontSize:8,cellPadding:0.9,lineColor:[200,210,200],lineWidth:0.2,textColor:30},body:[['Total versé en '+ANNEE+'',pdfF(sit.verse)+' F'],['dont épargne',pdfF(sit.epargne)+' F'],['dont loto',pdfF(sit.loto)+' F'],['dont mises de tontine',pdfF(verseTontine)+' F'],
       ['Tontine reçue',pdfF(sit.tontineRecue)+' F'],['Emprunts reçus',pdfF(sit.emprunts)+' F'],['Aides reçues',pdfF(sit.aides)+' F'],
       ['Prêts : reste dû (pénalités comprises)',pdfF(sit.pretsDu)+' F'],['Impayés des années précédentes',pdfF(sit.impayes)+' F'],['RESTE À RÉGLER À FABAMA',pdfF(reste)+' F']],
       columnStyles:{1:{halign:'right',cellWidth:42}},
@@ -1820,17 +1842,17 @@ const construirePDFSituations=(jsPDF,logo,data,liste)=>{
         foot:[['Total',...cols.map(([k])=>pdfF(c.reduce((a,x)=>a+(x[k]||0),0))),pdfF(sit.verse)]],
         styles:{fontSize:7,cellPadding:1.1,lineColor:[200,210,200],lineWidth:0.2,textColor:30,halign:'right'},
         columnStyles:{0:{halign:'left'}},footStyles:{fillColor:[232,245,232],textColor:20,fontStyle:'bold'}});
-    }else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucune cotisation enregistrée en 2026.',M,y+3);y+=9;}
+    }else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucune cotisation enregistrée en '+ANNEE+'.',M,y+3);y+=9;}
     titre('Prêts');
     if(sit.prets.length){
       table({head:[['Crédit','Emprunté','Échéance','Capital','Remboursé','Pénalité','Reste dû','Statut']],
         body:sit.prets.map(p=>[p.type_credit,MOIS[p.mois_emprunt]||'',MOIS[p.mois_limite]||'',pdfF(p.capital),pdfF(p.montant_rembourse||0),p.penalite?pdfF(p.penalite):'',pdfF(p.total_du),p.statut==='solde'?'Soldé':p.statut==='retard'?'En retard':'En cours']),
         columnStyles:{3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right'}}});
       if(sit.prets.some(p=>p.penalite)){y-=3;doc.setFont('helvetica','italic').setFontSize(7.5).setTextColor(90).text('Pénalités de retard : 10 % par mois sur le solde (arrêtées fin août pour les prêts d\'avant septembre).',M,y);y+=6;}
-    }else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun prêt en 2026.',M,y+3);y+=9;}
+    }else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun prêt en '+ANNEE+'.',M,y+3);y+=9;}
     titre('Tontine');
     if(sit.tontine.length)table({head:[['Rang','Mois','Statut','Date','Montant']],body:sit.tontine.map(t=>[t.rang,MOIS[t.rang],t.statut,fmtDateFR(t.date_paiement),pdfF(t.pot||120000)+' F']),columnStyles:{4:{halign:'right'}}});
-    else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun rang de tontine en 2026.',M,y+3);y+=9;}
+    else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun rang de tontine en '+ANNEE+'.',M,y+3);y+=9;}
     if(d.reports.length){
       titre('Impayés des années précédentes');
       table({head:[['Année','Type','Dû','Pénalité','Versé','Reste à payer']],body:d.reports.map(r=>[r.annee_source,r.type_report,pdfF(r.montant_du),pdfF(r.penalite||0),pdfF(r.montant_rembourse||0),pdfF(r.reste_a_payer)]),
@@ -1870,7 +1892,7 @@ const construirePDFGeneral=(jsPDF,logo,data)=>{
   };
   const tab=(y,o)=>{doc.autoTable({startY:y,margin:{left:M,right:M,top:28},theme:'grid',styles:st,headStyles:hd,footStyles:ft,...o});return doc.lastAutoTable.finalY;};
   // 1) Synthèse annuelle par membre
-  let y=tete('SITUATION GÉNÉRALE — EXERCICE 2026',`Synthèse annuelle par membre · édité le ${edite} · arrêtée à l'AG de ${MOIS[dernierMois]||'—'} 2026`);
+  let y=tete('SITUATION GÉNÉRALE — EXERCICE '+ANNEE,`Synthèse annuelle par membre · édité le ${edite} · arrêtée à l'AG de ${MOIS[dernierMois]||'—'} ${ANNEE}`);
   tab(y,{head:[['N°','Membre','Total versé','Épargne','Loto','Emprunts reçus','Aides reçues','Prêts dû','Impayés','Reste à régler']],
     body:lignes.map((l,i)=>[i+1,l.m.nom,pdfF(l.sit.verse),pdfF(l.sit.epargne),pdfF(l.sit.loto),pdfF(l.sit.emprunts),pdfF(l.sit.aides),pdfF(l.sit.pretsDu),pdfF(l.sit.impayes),pdfF(l.sit.pretsDu+l.sit.impayes)]),
     foot:[['','TOTAL',pdfF(S(x=>x.verse)),pdfF(S(x=>x.epargne)),pdfF(S(x=>x.loto)),pdfF(S(x=>x.emprunts)),pdfF(S(x=>x.aides)),pdfF(S(x=>x.pretsDu)),pdfF(S(x=>x.impayes)),pdfF(S(x=>x.pretsDu+x.impayes))]],
@@ -1882,7 +1904,7 @@ const construirePDFGeneral=(jsPDF,logo,data)=>{
     const bil=bils.find(b=>b.mois===mois);
     const reu=(data.reunions||[]).find(r=>r.mois===mois);
     doc.addPage();
-    y=tete(`AG DE ${(MOIS[mois]||'').toUpperCase()} 2026`,`${reu&&reu.date_reunion?'Réunion du '+fmtDateFR(reu.date_reunion):'Date non renseignée'} · ${rows.length} membre${rows.length>1?'s':''} · situation de chaque membre à cette AG`);
+    y=tete(`AG DE ${(MOIS[mois]||'').toUpperCase()} ${ANNEE}`,`${reu&&reu.date_reunion?'Réunion du '+fmtDateFR(reu.date_reunion):'Date non renseignée'} · ${rows.length} membre${rows.length>1?'s':''} · situation de chaque membre à cette AG`);
     const tot=(k)=>rows.reduce((a,c)=>a+(c[k]||0),0);
     const ordre=(data.membres||[]).map(m=>m.nom);
     rows.sort((a,b)=>ordre.indexOf(a.membre_nom)-ordre.indexOf(b.membre_nom));
@@ -1891,7 +1913,7 @@ const construirePDFGeneral=(jsPDF,logo,data)=>{
       foot:[['TOTAL',...COLS_AG.map(([k])=>pdfF(tot(k))),pdfF(tot('total'))]],
       columnStyles:{0:{cellWidth:52},...Object.fromEntries(Array.from({length:COLS_AG.length+1},(_,i)=>[i+1,R]))}});
     if(bil){
-      y+=5;if(y>188){doc.addPage();y=tete(`AG DE ${(MOIS[mois]||'').toUpperCase()} 2026`,'Bilan de l\'AG');}
+      y+=5;if(y>188){doc.addPage();y=tete(`AG DE ${(MOIS[mois]||'').toUpperCase()} ${ANNEE}`,'Bilan de l\'AG');}
       tab(y,{tableWidth:120,head:[['Bilan de l\'AG','Montant']],body:[['Entrées (cotisations + recettes)',pdfF(bil.entrees)+' F'],['Sorties (emprunts, aides, collation, tontine, dépenses)',pdfF(bil.sorties)+' F'],['SOLDE DU MOIS',pdfF(bil.solde)+' F']],
         columnStyles:{0:{cellWidth:88},1:{...R,cellWidth:32,fontStyle:'bold'}}});
     }
@@ -1939,7 +1961,7 @@ function DocSituation({moi,d,sit}){
         <div className="pdoc-id">
           <div className="pdoc-org">FAMILLE BAFIA DE MAROUA (FABAMA)</div>
           <div className="pdoc-plat">Plateforme de Gestion des Membres et des Cotisations</div>
-          <div className="pdoc-title">SITUATION DU MEMBRE — EXERCICE 2026</div>
+          <div className="pdoc-title">SITUATION DU MEMBRE — EXERCICE {ANNEE}</div>
         </div>
         <img src="/assets/logo.webp" alt=""/>
       </div>
@@ -1950,7 +1972,7 @@ function DocSituation({moi,d,sit}){
       </tbody></table>
       <h3>Récapitulatif</h3>
       <table className="pdoc-t"><tbody>
-        <tr><td>Total versé en 2026</td><td className="n">{fmt(sit.verse)} F</td></tr>
+        <tr><td>Total versé en {ANNEE}</td><td className="n">{fmt(sit.verse)} F</td></tr>
         <tr><td>dont épargne</td><td className="n">{fmt(sit.epargne)} F</td></tr>
         <tr><td>Tontine reçue</td><td className="n">{fmt(sit.tontineRecue)} F</td></tr>
         <tr><td>Emprunts reçus</td><td className="n">{fmt(sit.emprunts)} F</td></tr>
@@ -1965,11 +1987,11 @@ function DocSituation({moi,d,sit}){
       <h3>Prêts</h3>
       {sit.prets.length?<div className="pdoc-scroll"><table className="pdoc-t"><thead><tr><th>Crédit</th><th>Mois</th><th>Échéance</th><th className="n">Capital</th><th className="n">Remboursé</th><th className="n">Reste dû</th><th>Statut</th></tr></thead>
         <tbody>{sit.prets.map((p,i)=><tr key={i}><td>{p.type_credit}</td><td>{MOIS[p.mois_emprunt]||''}</td><td>{MOIS[p.mois_limite]||''}</td><td className="n">{fmt(p.capital)}</td><td className="n">{fmt(p.montant_rembourse||0)}</td><td className="n">{fmt(p.total_du)}</td><td>{p.statut==='solde'?'Soldé':p.statut==='retard'?'En retard':'En cours'}</td></tr>)}</tbody></table></div>
-        :<p>Aucun prêt en 2026.</p>}
+        :<p>Aucun prêt en {ANNEE}.</p>}
       <h3>Tontine</h3>
       {sit.tontine.length?<table className="pdoc-t"><thead><tr><th>Rang</th><th>Mois</th><th>Statut</th><th className="n">Montant</th></tr></thead>
         <tbody>{sit.tontine.map(t=><tr key={t.rang}><td>{t.rang}</td><td>{MOIS[t.rang]}</td><td>{t.statut}</td><td className="n">{fmt(t.pot||120000)}</td></tr>)}</tbody></table>
-        :<p>Aucun rang de tontine en 2026.</p>}
+        :<p>Aucun rang de tontine en {ANNEE}.</p>}
       <div className="pdoc-foot">Document personnel généré depuis la plateforme FABAMA · Transparence · Suivi · Solidarité</div>
     </div>
   );
@@ -2039,7 +2061,7 @@ function EspaceMembre({d,onLogout}){
   const aller=(id)=>{setTab(id);setMenu(false);const m=document.querySelector('.app-main');if(m)m.scrollTop=0;};
   const prochaineCarte=ag&&(
     <div className="card mb-communique">
-      <div className="mb-cq-k"><Icon n="megaphone" size="sm"/>Communiqué — AG {MOIS[next]} 2026</div>
+      <div className="mb-cq-k"><Icon n="megaphone" size="sm"/>Communiqué — AG {MOIS[next]} {ANNEE}</div>
       <div className="mb-cq-l"><Icon n="calendar" size="sm"/><span><b>{ag.date_reunion?dateJour(ag.date_reunion):'Date à confirmer par le Bureau'}</b></span></div>
       <div className="mb-cq-l"><Icon n="house" size="sm"/><span>Famille hôte : <b>{ag.famille_nom||'À confirmer'}</b></span></div>
       {ag.lieu&&<div className="mb-cq-l"><Icon n="pin" size="sm"/><span>{ag.lieu}</span></div>}
@@ -2071,7 +2093,7 @@ function EspaceMembre({d,onLogout}){
           <div className="tab-content">
             <div className="mb-hello"><Avatar name={moi.nom} size={48}/><div><div className="mb-hello-n">{moi.nom}</div><div className="mb-hello-s">{moi.code_membre} · {moi.role||'Membre'} · <span className="chip ok">Actif</span></div></div></div>
             <div className="stats c3">
-              <Stat wide label="Total versé en 2026" value={fmt(sit.verse)} unit="F" tone="brand" icon="wallet" hint={`${sit.moisPayes} AG avec versement`}/>
+              <Stat wide label={`Total versé en ${ANNEE}`} value={fmt(sit.verse)} unit="F" tone="brand" icon="wallet" hint={`${sit.moisPayes} AG avec versement`}/>
               <Stat label="Épargne cumulée" value={fmt(sit.epargne)} unit="F" icon="save"/>
               <Stat label="Tontine reçue" value={fmt(sit.tontineRecue)} unit="F" icon="cycle"/>
               <Stat label="Prêts : reste dû" value={fmt(sit.pretsDu)} unit="F" tone={sit.pretsDu?'danger':''} icon="loan"/>
@@ -2079,20 +2101,20 @@ function EspaceMembre({d,onLogout}){
             </div>
             {sit.tontine.length>0&&<><Sec title="Ma tontine"/><div className="list">{sit.tontine.map(t=>(
               <div className="row" key={t.rang}><div className={`date-block ${t.statut==='Reçu'?'':'gold'}`}><div className="m">Rang</div><div className="d">{t.rang}</div></div>
-                <div className="row-main"><div className="row-title">AG de {MOIS[t.rang]} 2026</div><div className="row-sub">{fmt(t.pot||120000)} F</div></div>
+                <div className="row-main"><div className="row-title">AG de {MOIS[t.rang]} {ANNEE}</div><div className="row-sub">{fmt(t.pot||120000)} F</div></div>
                 {t.statut==='Reçu'?<Chip tone="ok" icon="check">Reçu</Chip>:<Chip tone="warn" icon="clock">{t.statut||'À venir'}</Chip>}</div>))}</div></>}
             {prochaineCarte&&<><Sec title="Prochaine AG"/>{prochaineCarte}</>}
-            <button className="btn btn-primary btn-block" style={{marginTop:16}} onClick={()=>setApercu(true)}><Icon n="download" size="sm"/>Mon récapitulatif 2026 (PDF)</button>
+            <button className="btn btn-primary btn-block" style={{marginTop:16}} onClick={()=>setApercu(true)}><Icon n="download" size="sm"/>Mon récapitulatif {ANNEE} (PDF)</button>
           </div>
         )}
         {tab==='cotisations'&&(
           <div className="tab-content">
-            {(d.cotisations||[]).length===0?<Empty icon="wallet" title="Aucune cotisation" text="Aucun versement enregistré pour 2026."/>:
+            {(d.cotisations||[]).length===0?<Empty icon="wallet" title="Aucune cotisation" text={`Aucun versement enregistré pour ${ANNEE}.`}/>:
             <div className="list">{(d.cotisations||[]).map(x=>(
               <div className="row mb-coti" key={x.mois}>
                 <div className="date-block"><div className="m">{MOIS_COURT[x.mois]}</div><div className="d">AG</div></div>
                 <div className="row-main">
-                  <div className="row-title">{MOIS[x.mois]} 2026</div>
+                  <div className="row-title">{MOIS[x.mois]} {ANNEE}</div>
                   <div className="row-sub mb-detail">{COTI_VERSE.filter(([k])=>x[k]).map(([k,l])=><span key={k}>{l} {fmt(x[k])}</span>)}
                     {COTI_RECU.filter(([k])=>x[k]).map(([k,l])=><Chip key={k} tone="warn">{l} {fmt(x[k])} F</Chip>)}</div>
                 </div>
@@ -2104,7 +2126,7 @@ function EspaceMembre({d,onLogout}){
         )}
         {tab==='prets'&&(
           <>
-            {sit.prets.length?<TabPrets data={{prets:d.prets,reports:[]}}/>:<div className="tab-content"><Empty icon="check" title="Aucun prêt" text="Vous n’avez pas de prêt en 2026."/></div>}
+            {sit.prets.length?<TabPrets data={{prets:d.prets,reports:[]}}/>:<div className="tab-content"><Empty icon="check" title="Aucun prêt" text={`Vous n’avez pas de prêt en ${ANNEE}.`}/></div>}
             <div className="tab-content" style={{paddingTop:0}}>
               <Sec title="Impayés des années précédentes"/>
               {(d.reports||[]).filter(r=>(r.reste_a_payer||0)>0).length===0?<Alert type="success">Aucun impayé antérieur.</Alert>:
@@ -2134,7 +2156,7 @@ function EspaceMembre({d,onLogout}){
             <Sec title="Mot de passe"/>
             <MotDePasse moi={moi}/>
             <Sec title="Documents"/>
-            <button className="btn btn-secondary btn-block" onClick={()=>setApercu(true)}><Icon n="download" size="sm"/>Situation 2026 — prévisualiser / imprimer</button>
+            <button className="btn btn-secondary btn-block" onClick={()=>setApercu(true)}><Icon n="download" size="sm"/>Situation {ANNEE} — prévisualiser / imprimer</button>
           </div>
         )}
       </main>
@@ -2147,7 +2169,7 @@ function EspaceMembre({d,onLogout}){
         </div>
       </nav>
     </div>
-      {apercu&&<ApercuDoc titre="Ma situation 2026" fichier={nomFichier(moi.nom)} onClose={()=>setApercu(false)}><DocSituation moi={moi} d={d} sit={sit}/></ApercuDoc>}
+      {apercu&&<ApercuDoc titre={`Ma situation ${ANNEE}`} fichier={nomFichier(moi.nom)} onClose={()=>setApercu(false)}><DocSituation moi={moi} d={d} sit={sit}/></ApercuDoc>}
     </>
   );
 }
@@ -2162,6 +2184,7 @@ function App(){
   const [data,setData]=useState({membres:[],reunions:[],tontine:[],prets:[],cotisations:[],reports:[],calendrier:[],synthese:[]});
   const [loading,setLoading]=useState(true);
   const [offline,setOffline]=useState(!navigator.onLine);
+  const [perime,setPerime]=useState(null); // date du dernier chargement réussi quand l'écran montre une copie locale
 
   useEffect(()=>{
     const on=()=>setOffline(false);const off=()=>setOffline(true);
@@ -2179,25 +2202,26 @@ function App(){
   const loadData=async(user,{silent=false}={})=>{
     if(!silent)setLoading(true); // rafraîchissement discret après un enregistrement : l'écran reste affiché
     try{
+      await chargerExercice();
       const [m,r,t,p,cots,rep,cal]=await Promise.all([
         supaFetch('/rest/v1/membres?select=*&order=nom.asc').catch(()=>null),
-        supaFetch('/rest/v1/reunions?select=*&annee=eq.2026&order=mois.asc').catch(()=>null),
-        supaFetch('/rest/v1/tontine?select=*&annee=eq.2026&order=rang.asc').catch(()=>null),
-        supaFetch('/rest/v1/prets?select=*&annee=eq.2026').catch(()=>null),
-        supaFetch('/rest/v1/cotisations?select=mois,inscription,secours,timbres,epargne,loto,tontine_versee,remboursement,interets,emprunt,aide,frais_collation,total,membres(nom)&annee=eq.2026&order=mois.asc').catch(()=>null),
+        supaFetch('/rest/v1/reunions?select=*&annee=eq.'+ANNEE+'&order=mois.asc').catch(()=>null),
+        supaFetch('/rest/v1/tontine?select=*&annee=eq.'+ANNEE+'&order=rang.asc').catch(()=>null),
+        supaFetch('/rest/v1/prets?select=*&annee=eq.'+ANNEE+'').catch(()=>null),
+        supaFetch('/rest/v1/cotisations?select=mois,inscription,secours,timbres,epargne,loto,tontine_versee,remboursement,interets,emprunt,aide,frais_collation,total,membres(nom)&annee=eq.'+ANNEE+'&order=mois.asc').catch(()=>null),
         supaFetch('/rest/v1/reports_impayes?select=*').catch(()=>null),
-        supaFetch('/rest/v1/calendrier_reception?select=*&annee=eq.2026&order=mois.asc').catch(()=>null),
+        supaFetch('/rest/v1/calendrier_reception?select=*&annee=eq.'+ANNEE+'&order=mois.asc').catch(()=>null),
       ]);
       // Normaliser cotisations : ajouter membre_nom depuis le join
       const cotsNorm=(cots||[]).map(c=>({...c,membre_nom:c.membres?.nom||''}));
       // get role
       const bureau=await supaFetch(`/rest/v1/bureau?select=role&id=eq.${_userId}`).catch(()=>[]);
       setRole(bureau?.[0]?.role||'membre');
-      const fresh={membres:m||[],reunions:r||[],tontine:t||[],prets:p||[],cotisations:cotsNorm,reports:rep||[],calendrier:cal||[],synthese:[]};
+      const fresh={membres:m||[],reunions:r||[],tontine:t||[],prets:p||[],cotisations:cotsNorm,reports:rep||[],calendrier:cal||[],synthese:[],_maj:new Date().toISOString()};
       // Repli hors ligne : dernier chargement réussi, gardé sur l'appareil du membre connecté (effacé à la déconnexion)
       const ok=[m,r,t,p,cots,cal].every(x=>Array.isArray(x));
-      if(ok){try{localStorage.setItem(CACHE_KEY,JSON.stringify(fresh))}catch(e){}setData(fresh);}
-      else{let c=null;try{c=JSON.parse(localStorage.getItem(CACHE_KEY)||'null')}catch(e){}setData(c||fresh);}
+      if(ok){try{localStorage.setItem(cacheKey(),JSON.stringify(fresh))}catch(e){}setData(fresh);setPerime(null);}
+      else{let c=null;try{c=JSON.parse(localStorage.getItem(cacheKey())||'null')}catch(e){}setData(c||fresh);setPerime(c?(c._maj||'inconnue'):'aucune');}
     }catch(e){console.error(e)}
     setLoading(false);
   };
@@ -2205,13 +2229,14 @@ function App(){
   // Espace membre : uniquement les lignes que la base (RLS) autorise pour ce compte
   const loadMembre=async()=>{
     setLoading(true);
+    await chargerExercice();
     const q=(p,o)=>supaFetch(p,o).catch(()=>null);
     const [m,cots,p,rep,t,cal]=await Promise.all([
       q('/rest/v1/membres?select=id,nom,telephone,role,statut,code_membre'),
-      q('/rest/v1/cotisations?select=mois,inscription,secours,timbres,epargne,loto,tontine_versee,remboursement,interets,emprunt,aide,frais_collation,total&annee=eq.2026&order=mois.asc'),
-      q('/rest/v1/prets?select=*&annee=eq.2026'),
+      q('/rest/v1/cotisations?select=mois,inscription,secours,timbres,epargne,loto,tontine_versee,remboursement,interets,emprunt,aide,frais_collation,total&annee=eq.'+ANNEE+'&order=mois.asc'),
+      q('/rest/v1/prets?select=*&annee=eq.'+ANNEE+''),
       q('/rest/v1/reports_impayes?select=*'),
-      q('/rest/v1/tontine?select=rang,beneficiaire_nom,statut,date_paiement,pot&annee=eq.2026&order=rang.asc'),
+      q('/rest/v1/tontine?select=rang,beneficiaire_nom,statut,date_paiement,pot&annee=eq.'+ANNEE+'&order=rang.asc'),
       q('/rest/v1/rpc/membre_calendrier',{method:'POST',body:'{}'}),
     ]);
     const moi=(m||[])[0];
@@ -2220,7 +2245,7 @@ function App(){
     setLoading(false);
   };
   const login=(p)=>{supa.auth.getUser().then(({data:d})=>{if(d?.user){setLoginMsg('');setAuth(d.user);setProfil(p||null);if(p&&p.type==='membre')loadMembre();else loadData(d.user);}})};
-  const logout=(msg)=>{try{localStorage.removeItem(CACHE_KEY)}catch(e){}supa.auth.signOut();setAuth(null);setRole(null);setProfil(null);setMembre(null);setActiveTab('dashboard');setLoginMsg(typeof msg==='string'?msg:'')};
+  const logout=(msg)=>{try{localStorage.removeItem(cacheKey())}catch(e){}setPerime(null);supa.auth.signOut();setAuth(null);setRole(null);setProfil(null);setMembre(null);setActiveTab('dashboard');setLoginMsg(typeof msg==='string'?msg:'')};
 
   // ── Hooks supplémentaires (avant tout return conditionnel) ──
   const [showUserMenu,setShowUserMenu]=useState(false);
@@ -2256,12 +2281,13 @@ function App(){
     <>
       <div className="app-shell">
       {offline&&<div className="offline-banner">Hors ligne · dernières données enregistrées</div>}
+      {!offline&&perime&&<div className="offline-banner" role="alert">Chiffres non à jour{perime!=='aucune'&&perime!=='inconnue'?` (dernier chargement le ${new Date(perime).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})})`:''} · <button style={{background:'none',border:'none',color:'inherit',textDecoration:'underline',padding:0,font:'inherit',cursor:'pointer'}} onClick={()=>loadData(auth)}>Recharger</button></div>}
 
       {/* ── En-tête : identité + titre de l'écran ── */}
       <header className="app-header">
         <div className="hdr-brand">
           <img className="hdr-logo" src="/assets/logo.webp" alt="" width="34" height="34"/>
-          <div className="hdr-titles"><div className="hdr-kicker">FABAMA · 2026</div><div className="hdr-title">{courant.titre}</div></div>
+          <div className="hdr-titles"><div className="hdr-kicker">FABAMA · {ANNEE}</div><div className="hdr-title">{courant.titre}</div></div>
         </div>
         <div className="header-right">
           {impayes167k&&<button className="header-icon" title="Impayés à recouvrer" aria-label="Voir les impayés" onClick={()=>aller('reports')}><Icon n="bell"/><span className="dot"/></button>}
