@@ -16,7 +16,11 @@ function renouvelerSession(){
   return _renouv;
 }
 async function assurerSession(){if(_token&&_refresh&&Date.now()>_exp-120000)await renouvelerSession();}
-let ANNEE=2026; // exercice en cours, relu en base (exercice_courant) à la connexion
+let ANNEE=2026; // exercice affiché : l'exercice ouvert, ou une année archivée choisie
+let EXO=2026;   // exercice ouvert, relu en base (exercice_courant) à la connexion
+let ANNEE_VUE=null; // année archivée choisie dans le sélecteur (null = exercice ouvert)
+let EXERCICES=[]; // [{annee,cloture,cloture_le}] lus en base (fonction exercices)
+const enArchive=()=>ANNEE!==EXO;
 const cacheKey=()=>'fabama_cache_'+ANNEE;
 
 async function supaFetch(path,opts={},_rejoue=false){
@@ -678,7 +682,22 @@ const MSG_INACTIF="Votre compte membre n'est pas actuellement actif. Veuillez co
 const normCode=(v)=>{const s=String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'');const m=s.match(/^FBM0*(\d{1,3})$/);return m?'FBM'+m[1].padStart(3,'0'):s;};
 const statutCompte=()=>supaFetch('/rest/v1/rpc/statut_compte',{method:'POST',body:'{}'});
 // Exercice en cours = dernière année de la table annees (fonction exercice_courant).
-const chargerExercice=async()=>{try{const a=Number(await supaFetch('/rest/v1/rpc/exercice_courant',{method:'POST',body:'{}'}));if(a>2000&&a<2100){ANNEE=a;ASSO.annee=a;}}catch(e){}};
+const chargerExercice=async()=>{
+  try{const a=Number(await supaFetch('/rest/v1/rpc/exercice_courant',{method:'POST',body:'{}'}));if(a>2000&&a<2100)EXO=a;}catch(e){}
+  try{const l=await supaFetch('/rest/v1/rpc/exercices',{method:'POST',body:'{}'});EXERCICES=Array.isArray(l)?l:[];}catch(e){EXERCICES=[];}
+  ANNEE=(ANNEE_VUE&&ANNEE_VUE!==EXO&&EXERCICES.some(x=>x.annee===ANNEE_VUE))?ANNEE_VUE:EXO;ASSO.annee=ANNEE;
+};
+// Sélecteur d'année : l'exercice ouvert + les exercices archivés (consultation seulement)
+function ChoixAnnee({onChange}){
+  if(EXERCICES.length<2)return null;
+  return <select className="choix-annee" aria-label="Exercice affiché" value={ANNEE} onChange={e=>{const a=Number(e.target.value);ANNEE_VUE=a===EXO?null:a;onChange&&onChange();}}>
+    {EXERCICES.map(x=><option key={x.annee} value={x.annee}>{x.annee}{x.cloture?' · archive':' · en cours'}</option>)}
+  </select>;
+}
+function BandeauArchive({onRetour}){
+  if(!enArchive())return null;
+  return <div className="offline-banner archive-banner" role="status">Archive {ANNEE} · consultation seulement · <button style={{background:'none',border:'none',color:'inherit',textDecoration:'underline',padding:0,font:'inherit',cursor:'pointer'}} onClick={()=>{ANNEE_VUE=null;onRetour&&onRetour();}}>Revenir à {EXO}</button></div>;
+}
 
 function Login({onLogin,message}){
   const [espace,setEspace]=useState(null);   // choix sur l'écran d'accueil
@@ -2055,7 +2074,7 @@ function MotDePasse({moi}){
   );
 }
 
-function EspaceMembre({d,onLogout}){
+function EspaceMembre({d,onLogout,onAnnee}){
   const moi=d.moi||{};
   const sit=situationMembre(d);
   const [tab,setTab]=useState('situation');
@@ -2085,12 +2104,14 @@ function EspaceMembre({d,onLogout}){
   return(
     <>
     <div className="app-shell mb-shell">
+      <BandeauArchive onRetour={onAnnee}/>
       <header className="app-header">
         <div className="hdr-brand">
           <img className="hdr-logo" src="/assets/logo.webp" alt="" width="34" height="34"/>
-          <div className="hdr-titles"><div className="hdr-kicker">FABAMA · Espace membre</div><div className="hdr-title">{courant.titre}</div></div>
+          <div className="hdr-titles"><div className="hdr-kicker">FABAMA · Espace membre{enArchive()?` · archive ${ANNEE}`:''}</div><div className="hdr-title">{courant.titre}</div></div>
         </div>
         <div className="header-right">
+          <ChoixAnnee onChange={onAnnee}/>
           <button className="header-avatar" aria-label="Mon compte" aria-expanded={menu} onClick={()=>setMenu(!menu)}>
             {initialesNom(moi.nom)}
             <div className={`user-dropdown${menu?' open':''}`} onClick={e=>e.stopPropagation()}>
@@ -2189,6 +2210,132 @@ function EspaceMembre({d,onLogout}){
   );
 }
 
+// ─── CLÔTURE DE L'EXERCICE (Secrétaire général) ──────────────────────────────
+// Après la dernière AG : archive figée de l'exercice + report des impayés + ouverture du suivant,
+// en une seule opération en base (fonction cloturer_exercice). Rien n'est supprimé : l'année clôturée
+// reste consultable avec le sélecteur d'année, en lecture seule.
+const RESERVES=['FABAMA 1 (Réserve)','FABAMA 2 (Réserve)'];
+const vide12=()=>Array.from({length:12},()=>'');
+const deMois=(m)=>{const x=String(MOIS[m]||'').toLowerCase();return /^[aeiouéè]/.test(x)?'d’'+x:'de '+x;};
+function TabCloture({data,onDone}){
+  const {reunions=[],prets=[],membres=[],cotisations=[]}=data;
+  const suivant=EXO+1;
+  const cle='fabama_cloture_'+EXO;
+  const init=()=>{let b=null;try{b=JSON.parse(localStorage.getItem(cle)||'null')}catch(e){}
+    return {mise:10000,taux:10,dates:vide12(),rangs:vide12(),accueils:vide12(),exclus:{},penalites:{},...(b||{})};};
+  const [f,setF]=useState(init);
+  const [etape,setEtape]=useState('form'); // form | confirmer | envoi
+  const [msg,setMsg]=useState(null);
+  const [xlEnCours,lancerXL]=useExportExcel();
+  useEffect(()=>{try{localStorage.setItem(cle,JSON.stringify(f))}catch(e){}},[f]);
+  const maj=(k,i,v)=>setF(o=>{const t=[...o[k]];t[i]=v;return {...o,[k]:t};});
+
+  const precedent=EXERCICES.find(x=>x.annee===EXO-1);
+  const peutAnnuler=precedent&&precedent.cloture&&!cotisations.length&&!prets.length;
+  if(!EXERCICES.length)return <div className="tab-content"><Alert type="warn">La clôture n’est pas encore installée dans la base. Rien à faire de ton côté pour l’instant.</Alert></div>;
+
+  const decTenue=agTenue(reunions,12);
+  const sansDate=MOIS.slice(1).filter((m,i)=>!reunions.some(r=>r.mois===i+1&&r.date_reunion));
+  const impayes=prets.filter(p=>(p.capital||0)-(p.montant_rembourse||0)>0&&!String(p.statut||'').toLowerCase().startsWith('annul')).map(p=>{
+    const solde=(p.capital||0)-(p.montant_rembourse||0);
+    const calc=statutPret(p)==='retard'?Math.round(solde*0.10*moisPenalite(p)):0;
+    const pen=f.penalites[p.id]!=null&&f.penalites[p.id]!==''?Math.max(0,Number(f.penalites[p.id])||0):calc;
+    return {p,solde,calc,pen,garde:!f.exclus[p.id]};
+  });
+  const reportes=impayes.filter(x=>x.garde);
+  const totalReporte=reportes.reduce((s,x)=>s+x.solde+x.pen,0);
+  const manquants=[...f.rangs.map((v,i)=>!String(v).trim()?`rang ${i+1}`:null),...f.accueils.map((v,i)=>!String(v).trim()?`accueil de ${MOIS[i+1].toLowerCase()}`:null)].filter(Boolean);
+  const pret=decTenue&&!manquants.length&&Number(f.mise)>0;
+  const nomsMembres=membres.filter(m=>String(m.statut||'').toLowerCase()==='actif').map(m=>m.nom);
+
+  const telechargerSauvegarde=()=>{
+    const blob=new Blob([JSON.stringify({exercice:EXO,exporte_le:new Date().toISOString(),...data},null,1)],{type:'application/json'});
+    const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download=`FABAMA_Sauvegarde_${EXO}.json`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);
+  };
+  const cloturer=async()=>{
+    setEtape('envoi');setMsg(null);
+    try{
+      const r=await supaFetch('/rest/v1/rpc/cloturer_exercice',{method:'POST',body:JSON.stringify({p:{annee:EXO,mise_par_rang:Number(f.mise),taux:Number(f.taux),
+        dates:f.dates.map(d=>d||''),rangs:f.rangs.map(v=>String(v).trim()),accueils:f.accueils.map(v=>String(v).trim()),
+        reports:reportes.map(x=>({pret_id:x.p.id,penalite:x.pen}))}})});
+      try{localStorage.removeItem(cle)}catch(e){}
+      window.alert(`Exercice ${r&&r.cloture||EXO} clôturé et archivé. Exercice ${r&&r.ouvert||suivant} ouvert.`);
+      onDone&&onDone();
+    }catch(e){setMsg({type:'danger',t:'Clôture refusée : '+(e&&e.message||e)+'. Rien n’a été modifié.'});setEtape('form');}
+  };
+  const annuler=async()=>{
+    if(!window.confirm(`Annuler la clôture de ${EXO-1} ? L’exercice ${EXO} (rangs, accueils, dates) sera retiré et ${EXO-1} redeviendra l’exercice ouvert.`))return;
+    try{await supaFetch('/rest/v1/rpc/annuler_cloture',{method:'POST',body:'{}'});onDone&&onDone();}
+    catch(e){setMsg({type:'danger',t:'Annulation refusée : '+(e&&e.message||e)});}
+  };
+
+  return(
+    <div className="tab-content">
+      <p className="intro">Après la dernière AG de {EXO}, clôture l’exercice : tout {EXO} est archivé tel quel (rien n’est supprimé), les impayés choisis sont reportés, et {suivant} s’ouvre. {EXO} restera consultable avec le sélecteur d’année, en lecture seule.</p>
+      {msg&&<Alert type={msg.type}>{msg.t}</Alert>}
+      {peutAnnuler&&<div className="card"><b>Clôture de {EXO-1}</b><p style={{fontSize:13,color:'var(--muted)',margin:'6px 0 12px'}}>Tant que rien n’est saisi en {EXO}, tu peux annuler la clôture de {EXO-1}.</p>
+        <button className="btn btn-secondary btn-block" onClick={annuler}><Icon n="left" size="sm"/>Annuler la clôture de {EXO-1}</button></div>}
+
+      <Sec title={`1. Vérifications ${EXO}`}/>
+      <div className="card">
+        {decTenue?<Alert type="success">L’AG de décembre {EXO} est tenue.</Alert>:<Alert type="warn">L’AG de décembre {EXO} n’est pas encore tenue (date à enregistrer dans Communiqué, puis attendre le jour de l’AG). Tu peux déjà remplir ce formulaire : il est gardé sur ce téléphone.</Alert>}
+        {sansDate.length>0&&<p style={{fontSize:13,color:'var(--muted)',marginTop:8}}>AG sans date en {EXO} : {sansDate.join(', ')}.</p>}
+        <p style={{fontSize:13,margin:'10px 0'}}>Garde une copie sur ton téléphone avant de clôturer :</p>
+        <div className="form-row">
+          <button className="btn btn-secondary" disabled={xlEnCours} onClick={()=>lancerXL('synthese',data)}><Icon n="download" size="sm"/>{xlEnCours?'Export…':`Synthèse ${EXO} (Excel)`}</button>
+          <button className="btn btn-secondary" onClick={telechargerSauvegarde}><Icon n="save" size="sm"/>Sauvegarde complète</button>
+        </div>
+      </div>
+
+      <Sec title={`2. Impayés ${EXO} à reporter en ${suivant}`}/>
+      {impayes.length===0?<Alert type="success">Aucun prêt {EXO} non soldé.</Alert>:
+      <div className="list">
+        {impayes.map(({p,solde,calc,pen,garde})=>(
+          <div className="row" key={p.id} style={{flexWrap:'wrap'}}>
+            <input type="checkbox" checked={garde} aria-label={`Reporter le prêt de ${p.membre_nom}`} onChange={e=>setF(o=>({...o,exclus:{...o.exclus,[p.id]:!e.target.checked}}))}/>
+            <div className="row-main"><div className="row-title">{p.membre_nom}</div>
+              <div className="row-sub">Prêt pris en {String(MOIS[p.mois_emprunt]||'').toLowerCase()} · reste {fmt(solde)} F{calc?` · pénalité calculée ${fmt(calc)} F`:''}</div></div>
+            <div className="field" style={{width:120,margin:0}}><label htmlFor={`pen-${p.id}`}>Pénalité</label>
+              <input id={`pen-${p.id}`} type="number" min="0" step="50" inputMode="numeric" value={f.penalites[p.id]!=null?f.penalites[p.id]:calc} disabled={!garde} onChange={e=>setF(o=>({...o,penalites:{...o.penalites,[p.id]:e.target.value}}))}/></div>
+          </div>))}
+      </div>}
+      {impayes.length>0&&<p style={{fontSize:13,margin:'8px 2px'}}>{reportes.length} prêt{reportes.length>1?'s':''} reporté{reportes.length>1?'s':''} : <b>{fmt(totalReporte)} F</b> (capital restant + pénalité arrêtée). Les pénalités sont recalculées jusqu’à la cassation ; vérifie-les après l’AG de décembre.</p>}
+
+      <Sec title={`3. Exercice ${suivant}`}/>
+      <div className="card">
+        <div className="form-row">
+          <div className="field"><label htmlFor="cl-mise">Mise par rang (F)</label><input id="cl-mise" type="number" min="1" inputMode="numeric" value={f.mise} onChange={e=>setF(o=>({...o,mise:e.target.value}))}/></div>
+          <div className="field"><label htmlFor="cl-taux">Intérêt des prêts (%)</label><input id="cl-taux" type="number" min="0" max="100" inputMode="decimal" value={f.taux} onChange={e=>setF(o=>({...o,taux:e.target.value}))}/></div>
+        </div>
+        <p style={{fontSize:12.5,color:'var(--muted)',margin:'4px 0 12px'}}>Cagnotte de tontine : {fmt((Number(f.mise)||0)*12)} F par AG. Rang 1 = AG de janvier. Les dates vides se fixeront plus tard dans Communiqué.</p>
+        <datalist id="cl-noms">{[...nomsMembres,...RESERVES].map(n=><option key={n} value={n}/>)}</datalist>
+        <datalist id="cl-familles">{[...nomsMembres,'LIBRE'].map(n=><option key={n} value={n}/>)}</datalist>
+        {MOIS.slice(1).map((m,i)=>(
+          <div key={i} style={{borderTop:'1px solid var(--line2)',padding:'10px 0'}}>
+            <div style={{fontWeight:600,fontSize:13.5,marginBottom:6}}>AG {deMois(i+1)} {suivant}</div>
+            <div className="form-row">
+              <div className="field" style={{margin:0}}><label htmlFor={`cl-r${i}`}>Rang {i+1} (bénéficiaire)</label><input id={`cl-r${i}`} list="cl-noms" value={f.rangs[i]} onChange={e=>maj('rangs',i,e.target.value)} placeholder="Nom du membre"/></div>
+              <div className="field" style={{margin:0}}><label htmlFor={`cl-a${i}`}>Famille d’accueil</label><input id={`cl-a${i}`} list="cl-familles" value={f.accueils[i]} onChange={e=>maj('accueils',i,e.target.value)} placeholder="Famille ou LIBRE"/></div>
+            </div>
+            <div className="field" style={{margin:'8px 0 0'}}><label htmlFor={`cl-d${i}`}>Date (facultatif)</label><input id={`cl-d${i}`} type="date" lang="fr" value={f.dates[i]} onChange={e=>maj('dates',i,e.target.value)}/></div>
+          </div>))}
+      </div>
+
+      <Sec title="4. Clôturer"/>
+      <div className="card">
+        {manquants.length>0&&<p style={{fontSize:13,color:'var(--muted)',marginBottom:10}}>À remplir : {manquants.slice(0,6).join(', ')}{manquants.length>6?` et ${manquants.length-6} autre(s)`:''}.</p>}
+        {etape==='form'&&<button className="btn btn-primary btn-block" disabled={!pret} onClick={()=>setEtape('confirmer')}><Icon n="lock" size="sm"/>Clôturer {EXO} et ouvrir {suivant}</button>}
+        {etape!=='form'&&<>
+          <Alert type="warn">Tu vas : archiver {EXO} ({cotisations.length} lignes de cotisations, {prets.length} prêts, {reunions.length} AG) ; reporter {reportes.length} impayé{reportes.length>1?'s':''} pour {fmt(totalReporte)} F ; ouvrir {suivant} avec 12 rangs à {fmt(Number(f.mise)||0)} F. Ensuite {EXO} ne se modifie plus depuis l’appli. Tu pourras annuler tant que rien n’est saisi en {suivant}.</Alert>
+          <div className="form-row" style={{marginTop:12}}>
+            <button className="btn btn-secondary" disabled={etape==='envoi'} onClick={()=>setEtape('form')}>Retour</button>
+            <button className="btn btn-danger" disabled={etape==='envoi'} onClick={cloturer}>{etape==='envoi'?'Clôture…':'Confirmer la clôture'}</button>
+          </div></>}
+      </div>
+    </div>
+  );
+}
+
 function App(){
   const [auth,setAuth]=useState(null);
   const [role,setRole]=useState(null);
@@ -2252,7 +2399,7 @@ function App(){
       q('/rest/v1/prets?select=*&annee=eq.'+ANNEE+''),
       q('/rest/v1/reports_impayes?select=*'),
       q('/rest/v1/tontine?select=rang,beneficiaire_nom,statut,date_paiement,pot&annee=eq.'+ANNEE+'&order=rang.asc'),
-      q('/rest/v1/rpc/membre_calendrier',{method:'POST',body:'{}'}),
+      q('/rest/v1/rpc/membre_calendrier',{method:'POST',body:enArchive()?JSON.stringify({p_annee:ANNEE}):'{}'}),
     ]);
     const moi=(m||[])[0];
     if(!moi||moi.statut!=='actif'){logout(m?MSG_INACTIF:'Connexion impossible. Vérifiez votre accès internet puis réessayez.');setLoading(false);return;}
@@ -2261,14 +2408,14 @@ function App(){
     setLoading(false);
   };
   const login=(p)=>{supa.auth.getUser().then(({data:d})=>{if(d?.user){setLoginMsg('');setAuth(d.user);setProfil(p||null);if(p&&p.type==='membre')loadMembre();else loadData(d.user);}})};
-  const logout=(msg)=>{try{localStorage.removeItem(cacheKey())}catch(e){}setPerime(null);supa.auth.signOut();setAuth(null);setRole(null);setProfil(null);setMembre(null);setActiveTab('dashboard');setLoginMsg(typeof msg==='string'?msg:'')};
+  const logout=(msg)=>{try{localStorage.removeItem(cacheKey())}catch(e){}ANNEE_VUE=null;setPerime(null);supa.auth.signOut();setAuth(null);setRole(null);setProfil(null);setMembre(null);setActiveTab('dashboard');setLoginMsg(typeof msg==='string'?msg:'')};
 
   // ── Hooks supplémentaires (avant tout return conditionnel) ──
   const [showUserMenu,setShowUserMenu]=useState(false);
   const [showMore,setShowMore]=useState(false);
 
   if(!auth)return <Login onLogin={login} message={loginMsg}/>;
-  if(profil&&profil.type==='membre')return (loading||!membre)?<Loading/>:<EspaceMembre d={membre} onLogout={logout}/>;
+  if(profil&&profil.type==='membre')return (loading||!membre)?<Loading/>:<EspaceMembre d={membre} onLogout={logout} onAnnee={loadMembre}/>;
 
   const impayes167k=(data.reports||[]).some(r=>(r.reste_a_payer||0)>0);
 
@@ -2284,8 +2431,10 @@ function App(){
     {id:'reception',label:'Réception',icon:'house',titre:'Réception'},
     {id:'communique',label:'Communiqué',icon:'megaphone',titre:'Communiqué'},
     {id:'assistant',label:'Assistant',icon:'sparkles',titre:'Assistant',ai:true},
-  ];
+    {id:'cloture',label:'Clôture',icon:'lock',titre:"Clôture de l'exercice"},
+  ].filter(t=>enArchive()?!['detail','communique','cloture'].includes(t.id):(t.id!=='cloture'||role==='Secrétaire général'));
   const courant=TABS.find(t=>t.id===activeTab)||TABS[0];
+  const changerAnnee=()=>{setActiveTab('dashboard');loadData(auth);};
   const BNAV=['dashboard','membres','prets','reunions'];
   const MORE_TABS=TABS.filter(t=>!BNAV.includes(t.id));
   const pretsRetard=(data.prets||[]).some(p=>statutPret(p)==='retard');
@@ -2297,15 +2446,17 @@ function App(){
     <>
       <div className="app-shell">
       {offline&&<div className="offline-banner">Hors ligne · dernières données enregistrées</div>}
+      <BandeauArchive onRetour={changerAnnee}/>
       {!offline&&perime&&<div className="offline-banner" role="alert">Chiffres non à jour{perime!=='aucune'&&perime!=='inconnue'?` (dernier chargement le ${new Date(perime).toLocaleString('fr-FR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})})`:''} · <button style={{background:'none',border:'none',color:'inherit',textDecoration:'underline',padding:0,font:'inherit',cursor:'pointer'}} onClick={()=>loadData(auth)}>Recharger</button></div>}
 
       {/* ── En-tête : identité + titre de l'écran ── */}
       <header className="app-header">
         <div className="hdr-brand">
           <img className="hdr-logo" src="/assets/logo.webp" alt="" width="34" height="34"/>
-          <div className="hdr-titles"><div className="hdr-kicker">FABAMA · {ANNEE}</div><div className="hdr-title">{courant.titre}</div></div>
+          <div className="hdr-titles"><div className="hdr-kicker">FABAMA · {ANNEE}{enArchive()?' · archive':''}</div><div className="hdr-title">{courant.titre}</div></div>
         </div>
         <div className="header-right">
+          <ChoixAnnee onChange={changerAnnee}/>
           {impayes167k&&<button className="header-icon" title="Impayés à recouvrer" aria-label="Voir les impayés" onClick={()=>aller('reports')}><Icon n="bell"/><span className="dot"/></button>}
           <button className="header-avatar" aria-label="Mon compte" aria-expanded={showUserMenu} onClick={()=>setShowUserMenu(!showUserMenu)}>
             {initiales}
@@ -2336,11 +2487,12 @@ function App(){
           {activeTab==='tontine'&&<TabTontine data={data}/>}
           {activeTab==='prets'&&<TabPrets data={data}/>}
           {activeTab==='reunions'&&<TabReunions data={data}/>}
-          {activeTab==='detail'&&<TabDetailAG data={data} onSaved={()=>loadData(auth,{silent:true})}/>}
+          {activeTab==='cloture'&&<TabCloture data={data} onDone={()=>{ANNEE_VUE=null;setActiveTab('dashboard');loadData(auth);}}/>}
+          {activeTab==='detail'&&!enArchive()&&<TabDetailAG data={data} onSaved={()=>loadData(auth,{silent:true})}/>}
           {activeTab==='synthese'&&<TabSynthese data={data}/>}
           {activeTab==='reports'&&<TabReports data={data}/>}
           {activeTab==='reception'&&<TabReception data={data}/>}
-          {activeTab==='communique'&&<TabCommunique data={data} onSaved={()=>loadData(auth,{silent:true})}/>}
+          {activeTab==='communique'&&!enArchive()&&<TabCommunique data={data} onSaved={()=>loadData(auth,{silent:true})}/>}
           {activeTab==='assistant'&&<TabAssistant data={data}/>}
         </>
       )}
