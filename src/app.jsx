@@ -1255,13 +1255,21 @@ function TabDetailAG({data,onSaved}){
       // Mise à jour ligne par ligne (jamais de suppression) : clé unique année + mois + membre.
       // Le total est recalculé par la base ; les colonnes absentes du formulaire (inscription, secours, timbres…) sont conservées.
       const idParNom=Object.fromEntries((data.membres||[]).map(m=>[m.nom,m.id]));
-      const dejaSaisis=new Set((data.cotisations||[]).filter(c=>c.mois===moisSel).map(c=>c.membre_nom));
       const CHAMPS=['epargne','loto','tontine_versee','remboursement','interets','emprunt','aide','frais_collation'];
-      const aEnregistrer=rows.filter(r=>totalRow(r)>0||r.emprunt>0||r.aide>0||dejaSaisis.has(r.membre_nom));
+      // Lignes déjà en base pour ce mois : on n'envoie que ce qui a réellement changé.
+      const existant=Object.fromEntries((data.cotisations||[]).filter(c=>c.mois===moisSel).map(c=>[c.membre_nom,c]));
+      const vide=r=>CHAMPS.every(k=>!(Number(r[k])||0));
+      const identique=(r,ex)=>CHAMPS.every(k=>(Number(r[k])||0)===(Number(ex[k])||0));
+      const aEnregistrer=rows.filter(r=>{const ex=existant[r.membre_nom];return ex?!identique(r,ex):!vide(r);});
+      // Garde-fou : un membre déjà saisi dont tous les montants passeraient à 0 (ex. après « Vider »).
+      const remisAZero=aEnregistrer.filter(r=>{const ex=existant[r.membre_nom];return ex&&!vide(ex)&&vide(r);}).map(r=>r.membre_nom);
+      if(remisAZero.length&&!confirm(`Attention : ${remisAZero.length} membre(s) déjà enregistré(s) pour ${MOIS[moisSel]} passeraient à 0 :\n${remisAZero.join(', ')}\n\nConfirmer la remise à zéro ?`)){
+        setSaveMsg('⚠️ Enregistrement annulé : aucun montant modifié.');setSaving(false);return;
+      }
       const inconnus=aEnregistrer.filter(r=>!idParNom[r.membre_nom]).map(r=>r.membre_nom);
       if(inconnus.length){setSaveMsg('❌ Membre introuvable en base : '+inconnus.join(', ')+'. Rien n\'a été enregistré.');setSaving(false);return;}
       const payload=aEnregistrer.map(r=>{const o={annee,mois:moisSel,membre_id:idParNom[r.membre_nom]};CHAMPS.forEach(k=>{o[k]=Number(r[k])||0;});return o;});
-      if(payload.length===0){setSaveMsg('⚠️ Aucune donnée à enregistrer.');setSaving(false);return;}
+      if(payload.length===0){setSaveMsg('⚠️ Aucune modification à enregistrer.');setSaving(false);return;}
       await supaFetch('/rest/v1/cotisations?on_conflict=annee,mois,membre_id',{method:'POST',headers:{'Prefer':'resolution=merge-duplicates,return=representation'},body:JSON.stringify(payload)});
       setSaveMsg(`✅ ${payload.length} ligne(s) enregistrée(s).`);
       onSaved&&onSaved();
@@ -1368,7 +1376,7 @@ function TabDetailAG({data,onSaved}){
           {saveMsg&&<div style={{marginTop:12}}><Alert type={saveMsg.startsWith('✅')?'success':saveMsg.startsWith('⚠️')?'warn':'danger'}>{saveMsg.replace(/^(✅|⚠️|❌|🔒)\s*/,'')}</Alert></div>}
           <div className="savebar">
             <div className="tot">Entrées <b>{fmt(totalEntrees)} F</b><br/>Sorties <b style={{color:'var(--danger)'}}>{fmt(totalSorties)} F</b> · {rows.filter(r=>totalRow(r)>0||sortiesRow(r)>0).length}/{rows.length} membres</div>
-            <button className="btn btn-ghost btn-sm" onClick={()=>{if(confirm('Vider tous les montants saisis (rien n’est supprimé en base) ?'))setRows(MEMBRES_LISTE.map(emptyRow));}} aria-label="Vider le formulaire"><Icon n="trash" size="sm"/></button>
+            <button className="btn btn-ghost btn-sm" onClick={()=>{if(confirm('Vider le formulaire ? La base n’est touchée que si vous enregistrez ensuite, et une remise à zéro sera redemandée.'))setRows(MEMBRES_LISTE.map(emptyRow));}} aria-label="Vider le formulaire"><Icon n="trash" size="sm"/></button>
             <button className="btn btn-primary" onClick={saveToSupabase} disabled={saving}><Icon n="save" size="sm"/>{saving?'Envoi…':'Enregistrer'}</button>
           </div>
         </>
