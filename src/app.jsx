@@ -69,6 +69,51 @@ const supa={
   }
 };
 
+// ─── CONTACT ET PHOTO DES MEMBRES ─────────────────────────────────────────────
+// Photos : stockage Supabase privé « photos-membres », un fichier <id>.jpg par membre.
+// Lisibles seulement connecté (bureau : toutes ; membre : la sienne). Jamais en cache hors ligne.
+const PHOTO_BUCKET='photos-membres';
+async function storageFetch(path,opts={},_rejoue=false){
+  if(!_rejoue)await assurerSession();
+  const headers={'apikey':SUPA_KEY,...(opts.headers||{})};
+  if(_token)headers['Authorization']='Bearer '+_token;
+  const r=await fetch(SUPA_URL+'/storage/v1/object/'+path,{...opts,headers});
+  if((r.status===401||r.status===403)&&_token&&!_rejoue&&await renouvelerSession())return storageFetch(path,opts,true);
+  if(!r.ok){const e=await r.json().catch(()=>({}));const err=new Error(e.message||e.error||r.statusText);err.status=r.status;throw err;}
+  return r;
+}
+const _photos={}; // 'id@photo_maj' -> Promise<url|null>
+function chargerPhoto(m){
+  if(!m||!m.photo_maj||!_token)return Promise.resolve(null);
+  const k=m.id+'@'+m.photo_maj;
+  if(!_photos[k])_photos[k]=storageFetch('authenticated/'+PHOTO_BUCKET+'/'+m.id+'.jpg',{cache:'no-store'})
+    .then(r=>r.blob()).then(b=>URL.createObjectURL(b)).catch(()=>{delete _photos[k];return null;});
+  return _photos[k];
+}
+// Réduit la photo sur le téléphone : JPEG, 512 px max, ~50 Ko
+function compresserPhoto(file){
+  return new Promise((res,rej)=>{
+    if(!file||!/^image\//.test(file.type||''))return rej(new Error('Choisissez une image (photo).'));
+    const url=URL.createObjectURL(file);const img=new Image();
+    img.onload=()=>{
+      const s=Math.min(1,512/Math.max(img.naturalWidth||1,img.naturalHeight||1));
+      const w=Math.max(1,Math.round(img.naturalWidth*s)),h=Math.max(1,Math.round(img.naturalHeight*s));
+      const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');
+      x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(img,0,0,w,h);URL.revokeObjectURL(url);
+      const essai=(q)=>c.toBlob(b=>{if(!b)return rej(new Error('Image illisible.'));if(b.size>400000&&q>0.5)return essai(q-0.2);res(b);},'image/jpeg',q);
+      essai(0.82);
+    };
+    img.onerror=()=>{URL.revokeObjectURL(url);rej(new Error('Image illisible. Essayez une autre photo.'));};
+    img.src=url;
+  });
+}
+// Numéro : on garde chiffres et +, 9 chiffres -> +237… (même règle qu'en base)
+const normTel=(v)=>{let t=String(v||'').replace(/[^0-9+]/g,'');if(t.indexOf('00')===0)t='+'+t.slice(2);if(/^[0-9]{9}$/.test(t))t='+237'+t;if(/^237[0-9]{9}$/.test(t))t='+'+t;return t;};
+const telValide=(t)=>!t||/^\+?[0-9]{6,15}$/.test(t);
+const telCameroun=(t)=>/^\+237[26][0-9]{8}$/.test(t);
+const afficheTel=(t)=>{const m=/^\+237([0-9]{3})([0-9]{2})([0-9]{2})([0-9]{2})$/.exec(t||'');return m?`+237 ${m[1]} ${m[2]} ${m[3]} ${m[4]}`:(t||'');};
+const AVERT_TEL='Format inhabituel pour un numéro camerounais (+237 6XX XX XX XX). Enregistré tel quel.';
+
 // ─── DONNÉES STATIQUES FABAMA 2026 ───────────────────────────────────────────
 const FABAMA_DATA=()=>`
 ASSOCIATION FABAMA ${ANNEE} — RÈGLES
@@ -261,6 +306,13 @@ function Icon({n,size='',className=''}){return <svg className={`ico ico-${n} ${s
 const PALETTE=[['#e7f1e8','#1f5a2e'],['#fbf3d9','#765800'],['#eaf1fb','#1d5bbf'],['#f3e9f6','#6b2c91'],['#fdecea','#9a2a1c'],['#e4f3ef','#0f6b5c']];
 const initialesNom=(n)=>String(n||'?').replace(/^(Mtre|Mme|M\.)\s+/i,'').split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]).join('').toUpperCase();
 function Avatar({name,size=40}){let h=0;for(const c of String(name||''))h=(h*31+c.charCodeAt(0))>>>0;const [bg,fg]=PALETTE[h%PALETTE.length];return <div className="avatar" style={{background:bg,color:fg,width:size,height:size,fontSize:Math.round(size*0.34)}}>{initialesNom(name)}</div>}
+function PhotoAvatar({m,name,size=40}){
+  const [src,setSrc]=useState(null);
+  const k=m&&m.photo_maj?m.id+'@'+m.photo_maj:'';
+  useEffect(()=>{let actif=true;setSrc(null);if(k)chargerPhoto(m).then(u=>{if(actif)setSrc(u)});return()=>{actif=false};},[k]);
+  if(src)return <img className="avatar avatar-photo" src={src} alt="" width={size} height={size} style={{width:size,height:size}}/>;
+  return <Avatar name={name||(m&&m.nom)} size={size}/>;
+}
 function Chip({tone='neutral',icon,children}){return <span className={`chip ${tone}`}>{icon&&<Icon n={icon} size="xs"/>}{children}</span>}
 function Stat({label,value,unit,tone,hint,icon,wide}){return <div className={`stat${wide?' wide':''}`}><div className="stat-l">{icon&&<Icon n={icon} size="sm"/>}{label}</div><div className={`stat-v ${tone||''}`}>{value}{unit&&<small>{unit}</small>}</div>{hint&&<div className="stat-h">{hint}</div>}</div>}
 function Progress({value,max,tone}){const p=max>0?Math.max(0,Math.min(100,Math.round(value/max*100))):0;return <div className={`progress ${tone||''}`} role="progressbar" aria-valuenow={p} aria-valuemin="0" aria-valuemax="100"><span style={{width:p+'%'}}/></div>}
@@ -1067,7 +1119,21 @@ function TabDashboard({data,setActiveTab}){
 
 // ─── MEMBRES ──────────────────────────────────────────────────────────────────
 function TabMembres({data,role}){
-  const membres=data.membres||[];
+  const [maj,setMaj]=useState({}); // corrections de contact faites ici par le SG
+  const membres=(data.membres||[]).map(m=>maj[m.id]?{...m,...maj[m.id]}:m);
+  const sg=role==='Secrétaire général'&&!enArchive();
+  const [edit,setEdit]=useState(null),[saisie,setSaisie]=useState(''),[editMsg,setEditMsg]=useState(null),[editBusy,setEditBusy]=useState(false);
+  const ouvrir=(m)=>{setEdit(m.id);setSaisie(afficheTel(m.telephone||''));setEditMsg(null);};
+  const enregistrer=async(m)=>{
+    const t=normTel(saisie);
+    if(!telValide(t))return setEditMsg({t:'warn',m:'Numéro trop court ou trop long.'});
+    setEditBusy(true);setEditMsg(null);
+    try{const v=await supaFetch('/rest/v1/rpc/maj_telephone',{method:'POST',body:JSON.stringify({p_membre:m.id,p_telephone:t})});
+      setMaj(x=>({...x,[m.id]:{...(x[m.id]||{}),telephone:v||null}}));
+      if(v&&!telCameroun(v))setEditMsg({t:'warn',m:AVERT_TEL,fin:true});else setEdit(null);}
+    catch(ex){setEditMsg({t:'warn',m:'Enregistrement impossible : '+(ex.message||'réessayez.')});}
+    setEditBusy(false);
+  };
   const [search,setSearch]=useState('');
   const filtres=membres.filter(m=>sansAccent(m.nom).includes(sansAccent(search)));
   const [xlEnCours,lancerXL]=useExportExcel();
@@ -1094,14 +1160,26 @@ function TabMembres({data,role}){
         :<div className="list">
           {filtres.map(m=>(
             <div className="row" key={m.id||m.nom}>
-              <Avatar name={m.nom}/>
+              <PhotoAvatar m={m}/>
               <div className="row-main">
                 <div className="row-title">{m.nom}</div>
                 <div className="row-sub">
+                  <Chip tone={m.statut==='actif'?'ok':m.statut==='debiteur'?'danger':'neutral'}>{m.statut==='actif'?'Actif':m.statut==='inactif'?'Inactif':(m.statut||'Statut ?')}</Chip>
+                  {m.telephone?<a className="tel-lien" href={`tel:${m.telephone}`}>{afficheTel(m.telephone)}</a>:<span className="tel-vide">Contact non renseigné</span>}
+                  {sg&&edit!==m.id&&<button className="tel-edit" onClick={()=>ouvrir(m)} aria-label={`Modifier le contact de ${m.nom}`}>Modifier</button>}
+                </div>
+                <div className="row-sub">
                   {m.code_membre&&<span className="mono">{m.code_membre}</span>}
                   {BUREAU.includes(m.role)?<Chip tone="warn">{m.role}</Chip>:<span>{m.role||'Membre'}</span>}
-                  {m.statut&&m.statut!=='actif'&&<Chip tone={m.statut==='debiteur'?'danger':'neutral'}>{m.statut}</Chip>}
                 </div>
+                {sg&&edit===m.id&&<div className="tel-form">
+                  <input type="tel" inputMode="tel" autoComplete="off" placeholder="+237 6XX XX XX XX" value={saisie} onChange={e=>setSaisie(e.target.value)} aria-label={`Contact de ${m.nom}`}/>
+                  {editMsg&&editMsg.fin
+                    ?<button className="btn btn-secondary btn-sm" onClick={()=>setEdit(null)}>OK</button>
+                    :<><button className="btn btn-primary btn-sm" disabled={editBusy} onClick={()=>enregistrer(m)}>{editBusy?'…':'Enregistrer'}</button>
+                      <button className="btn btn-secondary btn-sm" disabled={editBusy} onClick={()=>setEdit(null)}>Annuler</button></>}
+                  {editMsg&&<div className="tel-msg">{editMsg.m}</div>}
+                </div>}
               </div>
               <button className="icon-btn" onClick={()=>pdfUn(m)} disabled={pdfEnCours} title={`Situation ${ANNEE} en PDF`} aria-label={`Télécharger la situation de ${m.nom} en PDF`}><Icon n="download" size="sm"/></button>
               {m.telephone&&<a className="icon-btn" href={`tel:${m.telephone}`} aria-label={`Appeler ${m.nom}`}><Icon n="phone" size="sm"/></a>}
@@ -2110,7 +2188,69 @@ function MotDePasse({moi}){
   );
 }
 
-function EspaceMembre({d,onLogout,onAnnee}){
+function ContactPhoto({moi,onMoi}){
+  const [tel,setTel]=useState(afficheTel(moi.telephone||'')),[msg,setMsg]=useState(null),[busy,setBusy]=useState(false);
+  const [pMsg,setPMsg]=useState(null),[pBusy,setPBusy]=useState(false);
+  const archive=enArchive();
+  const majMoi=(p)=>{if(onMoi)onMoi(p);};
+  const enregistrer=async(e)=>{
+    e.preventDefault();setMsg(null);
+    const t=normTel(tel);
+    if(!telValide(t))return setMsg({t:'warn',m:'Numéro trop court ou trop long.'});
+    setBusy(true);
+    try{const v=await supaFetch('/rest/v1/rpc/maj_telephone',{method:'POST',body:JSON.stringify({p_membre:moi.id,p_telephone:t})});
+      majMoi({telephone:v||null});setTel(afficheTel(v||''));
+      setMsg(v&&!telCameroun(v)?{t:'warn',m:AVERT_TEL}:{t:'success',m:v?'Contact enregistré.':'Contact retiré.'});}
+    catch(ex){setMsg({t:'warn',m:'Enregistrement impossible : '+(ex.message||'réessayez plus tard.')});}
+    setBusy(false);
+  };
+  const choisir=async(e)=>{
+    const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
+    setPMsg(null);setPBusy(true);
+    try{
+      const b=await compresserPhoto(f);
+      await storageFetch(PHOTO_BUCKET+'/'+moi.id+'.jpg',{method:'POST',headers:{'Content-Type':'image/jpeg','x-upsert':'true','cache-control':'no-cache'},body:b});
+      const d=await supaFetch('/rest/v1/rpc/maj_photo',{method:'POST',body:JSON.stringify({p_membre:moi.id,p_presente:true})});
+      if(d)_photos[moi.id+'@'+d]=Promise.resolve(URL.createObjectURL(b));
+      majMoi({photo_maj:d||new Date().toISOString()});setPMsg({t:'success',m:'Photo enregistrée.'});
+    }catch(ex){setPMsg({t:'warn',m:'Photo non enregistrée : '+(ex.message||'réessayez plus tard.')});}
+    setPBusy(false);
+  };
+  const retirer=async()=>{
+    if(!window.confirm('Retirer votre photo ?'))return;
+    setPMsg(null);setPBusy(true);
+    try{
+      await storageFetch(PHOTO_BUCKET+'/'+moi.id+'.jpg',{method:'DELETE'}).catch(ex=>{if(ex.status!==404&&ex.status!==400)throw ex;});
+      await supaFetch('/rest/v1/rpc/maj_photo',{method:'POST',body:JSON.stringify({p_membre:moi.id,p_presente:false})});
+      majMoi({photo_maj:null});setPMsg({t:'success',m:'Photo retirée.'});
+    }catch(ex){setPMsg({t:'warn',m:'Impossible de retirer la photo : '+(ex.message||'réessayez plus tard.')});}
+    setPBusy(false);
+  };
+  return(
+    <div className="card">
+      <div className="photo-zone">
+        <PhotoAvatar m={moi} size={72}/>
+        <div className="photo-btns">
+          <label className={`btn btn-secondary btn-sm${pBusy||archive?' disabled':''}`}>
+            <Icon n="user" size="sm"/>{pBusy?'Envoi…':moi.photo_maj?'Changer la photo':'Ajouter une photo'}
+            <input type="file" accept="image/*" onChange={choisir} disabled={pBusy||archive} style={{display:'none'}}/>
+          </label>
+          {moi.photo_maj&&<button className="btn btn-secondary btn-sm" onClick={retirer} disabled={pBusy||archive}>Retirer</button>}
+        </div>
+      </div>
+      {pMsg&&<div style={{marginTop:10}}><Alert type={pMsg.t}>{pMsg.m}</Alert></div>}
+      <form onSubmit={enregistrer} style={{marginTop:14}}>
+        <div className="field"><label htmlFor="mb-tel">Mon contact (téléphone)</label>
+          <input id="mb-tel" type="tel" inputMode="tel" autoComplete="tel" placeholder="+237 6XX XX XX XX" value={tel} onChange={e=>setTel(e.target.value)} disabled={archive}/></div>
+        <button className="btn btn-primary btn-block" disabled={busy||archive}><Icon n="phone" size="sm"/>{busy?'Enregistrement…':'Enregistrer mon contact'}</button>
+        {msg&&<div style={{marginTop:12}}><Alert type={msg.t}>{msg.m}</Alert></div>}
+      </form>
+      <p className="contact-note">Facultatif. Visible seulement par vous et le Bureau, jamais sans connexion. Laissez vide et enregistrez pour retirer le numéro.</p>
+    </div>
+  );
+}
+
+function EspaceMembre({d,onLogout,onAnnee,onMoi}){
   const moi=d.moi||{};
   const sit=situationMembre(d);
   const [tab,setTab]=useState('situation');
@@ -2163,7 +2303,7 @@ function EspaceMembre({d,onLogout,onAnnee}){
       <main className="app-main">
         {tab==='situation'&&(
           <div className="tab-content">
-            <div className="mb-hello"><Avatar name={moi.nom} size={48}/><div><div className="mb-hello-n">{moi.nom}</div><div className="mb-hello-s">{moi.code_membre} · {moi.role||'Membre'} · <span className="chip ok">Actif</span></div></div></div>
+            <div className="mb-hello"><PhotoAvatar m={moi} size={48}/><div><div className="mb-hello-n">{moi.nom}</div><div className="mb-hello-s">{moi.code_membre} · {moi.role||'Membre'} · <span className="chip ok">Actif</span></div></div></div>
             <div className="stats c3">
               <Stat wide label={`Total versé en ${ANNEE}`} value={fmt(sit.verse)} unit="F" tone="brand" icon="wallet" hint={`${sit.moisPayes} AG avec versement`}/>
               <Stat label="Épargne cumulée" value={fmt(sit.epargne)} unit="F" icon="save"/>
@@ -2221,10 +2361,12 @@ function EspaceMembre({d,onLogout,onAnnee}){
         {tab==='profil'&&(
           <div className="tab-content">
             <div className="card">
-              <div className="mb-hello" style={{margin:0}}><Avatar name={moi.nom} size={48}/><div><div className="mb-hello-n">{moi.nom}</div><div className="mb-hello-s">{moi.role||'Membre'}</div></div></div>
-              <dl className="mb-kv"><dt>ID membre</dt><dd>{moi.code_membre}</dd><dt>Statut</dt><dd>Actif</dd>{moi.telephone&&<><dt>Téléphone</dt><dd>{moi.telephone}</dd></>}</dl>
-              <p className="note">Une information à corriger ? Signalez-la au Secrétaire général.</p>
+              <div className="mb-hello" style={{margin:0}}><PhotoAvatar m={moi} size={48}/><div><div className="mb-hello-n">{moi.nom}</div><div className="mb-hello-s">{moi.role||'Membre'}</div></div></div>
+              <dl className="mb-kv"><dt>ID membre</dt><dd>{moi.code_membre}</dd><dt>Statut</dt><dd>Actif</dd><dt>Contact</dt><dd>{moi.telephone?afficheTel(moi.telephone):'—'}</dd></dl>
+              <p className="note">Nom, ID ou statut à corriger ? Signalez-le au Secrétaire général.</p>
             </div>
+            <Sec title="Contact et photo"/>
+            <ContactPhoto moi={moi} onMoi={onMoi}/>
             <Sec title="Mot de passe"/>
             <MotDePasse moi={moi}/>
             <Sec title="Documents"/>
@@ -2430,7 +2572,7 @@ function App(){
     await chargerExercice();
     const q=(p,o)=>supaFetch(p,o).catch(()=>null);
     const [m,cots,p,rep,t,cal]=await Promise.all([
-      q('/rest/v1/membres?select=id,nom,telephone,role,statut,code_membre'),
+      q('/rest/v1/membres?select=id,nom,telephone,photo_maj,role,statut,code_membre'),
       q('/rest/v1/cotisations?select=mois,inscription,secours,timbres,epargne,loto,tontine_versee,remboursement,interets,emprunt,aide,frais_collation,total&annee=eq.'+ANNEE+'&order=mois.asc'),
       q('/rest/v1/prets?select=*&annee=eq.'+ANNEE+''),
       q('/rest/v1/reports_impayes?select=*'),
@@ -2451,7 +2593,7 @@ function App(){
   const [showMore,setShowMore]=useState(false);
 
   if(!auth)return <Login onLogin={login} message={loginMsg}/>;
-  if(profil&&profil.type==='membre')return (loading||!membre)?<Loading/>:<EspaceMembre d={membre} onLogout={logout} onAnnee={loadMembre}/>;
+  if(profil&&profil.type==='membre')return (loading||!membre)?<Loading/>:<EspaceMembre d={membre} onLogout={logout} onAnnee={loadMembre} onMoi={(p)=>setMembre(x=>x?{...x,moi:{...x.moi,...p}}:x)}/>;
 
   const impayes167k=(data.reports||[]).some(r=>(r.reste_a_payer||0)>0);
 

@@ -498,6 +498,18 @@ button.row{cursor:pointer}button.row:active{background:var(--line2)}
 .note{font-size:11.5px;color:var(--ink3);font-variant-numeric:tabular-nums;white-space:nowrap}
 
 .avatar{border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0;letter-spacing:.3px}
+.avatar-photo{object-fit:cover;background:var(--line2)}
+.tel-lien{color:var(--brand);font-weight:600;text-decoration:none;font-variant-numeric:tabular-nums}
+.tel-vide{color:var(--ink3);font-style:italic}
+.tel-edit{background:none;border:0;padding:0 2px;color:var(--brand);font-size:12px;font-weight:600;text-decoration:underline;cursor:pointer}
+.tel-form{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center}
+.tel-form input{flex:1 1 160px;min-width:0;height:38px;padding:0 10px;border:1px solid var(--line);border-radius:10px;font-size:14px}
+.tel-msg{flex-basis:100%;font-size:12px;color:var(--gold-ink)}
+.photo-zone{display:flex;align-items:center;gap:14px}
+.photo-btns{display:flex;flex-wrap:wrap;gap:8px}
+.photo-btns label.btn{cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.photo-btns .disabled{opacity:.55;pointer-events:none}
+.contact-note{font-size:12px;color:var(--ink3);margin:12px 0 0;line-height:1.45}
 .chip{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;font-size:11.5px;font-weight:600;white-space:nowrap;line-height:1.35}
 .chip.ok{background:var(--brand-soft);color:var(--brand)}
 .chip.warn{background:var(--gold-soft);color:var(--gold-ink)}
