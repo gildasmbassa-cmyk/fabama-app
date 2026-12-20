@@ -183,11 +183,21 @@ const moisCourant=()=>{const d=new Date();return (d.getFullYear()-ANNEE)*12+d.ge
 const fmtDateFR=(iso)=>iso?String(iso).slice(0,10).split('-').reverse().join('/'):'';
 // Bilans affichés = calcul à partir des cotisations + tontine (même formule que l'assistant)
 const bilansAffichage=(data)=>calcBilans(data).map(b=>({mois:b.mois,date_reunion:fmtDateFR(b.date),total_entrees:b.entrees,total_sorties:b.sorties,solde_mois:b.solde,beneficiaire_tontine:b.beneficiaire}));
-// Statut d'un prêt déduit des chiffres : soldé si rien à rembourser, retard si la limite est dépassée
+// ── Échéance des prêts, jour pour jour (règle du SG, 20/12/2026) ──
+// Date d'octroi = date de l'AG où le prêt est accordé ; échéance = 2 mois jour pour jour après.
+let DATES_AG={}; // mois de l'AG -> 'AAAA-MM-JJ', mis à jour à chaque chargement
+const majDatesAG=(rows)=>{const o={};(rows||[]).forEach(x=>{if(x&&x.mois&&x.date_reunion)o[x.mois]=String(x.date_reunion).slice(0,10);});DATES_AG=o;};
+const ajouterMois=(d,n)=>{const j=d.getDate(),x=new Date(d.getFullYear(),d.getMonth()+n,1);x.setDate(Math.min(j,new Date(x.getFullYear(),x.getMonth()+1,0).getDate()));return x;};
+const dateOctroi=(p)=>{const s=DATES_AG[p.mois_emprunt];if(s){const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d);}return new Date(p.annee||ANNEE,(p.mois_emprunt||1)-1,1);};
+const echeancePret=(p)=>ajouterMois(dateOctroi(p),2);
+const aujourdhui=()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),d.getDate());};
+// Mois de retard entamés : le lendemain de l'échéance = 1, puis +1 à chaque date anniversaire dépassée.
+const moisEntames=(ech,ref)=>{let n=0;while(n<600&&ajouterMois(ech,n)<ref)n++;return n;};
+// Statut d'un prêt déduit des chiffres : soldé si rien à rembourser, retard si l'échéance est dépassée
 const statutPret=(p)=>{
   const reste=(p.capital||0)-(p.montant_rembourse||0),st=String(p.statut||'').toLowerCase();
   if(st.startsWith('sold')||reste<=0)return 'solde';
-  return moisCourant()>(p.mois_limite||0)?'retard':'encours';
+  return aujourdhui()>echeancePret(p)?'retard':'encours';
 };
 
 
@@ -1142,8 +1152,8 @@ function TabPrets({data}){
   const [filtre,setFiltre]=useState('actifs');
   const liste=prets.map(p=>{
     const statut=statutPret(p);
-    const moisRetard=statut==='retard'?Math.max(0,(moisActuel-(p.mois_limite||0))):0;
-    const penalite=statut==='retard'?Math.round((p.capital-(p.montant_rembourse||0))*0.10*moisPenalite(p,moisActuel)):0;
+    const moisRetard=statut==='retard'?moisRetardPret(p):0;
+    const penalite=statut==='retard'?Math.round((p.capital-(p.montant_rembourse||0))*0.10*moisPenalite(p)):0;
     const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0));
     return {
       membre:p.membre_nom||p.membre||'',type:p.type_credit||p.type||'',capital:p.capital||0,rembourse:p.montant_rembourse||0,
@@ -1762,12 +1772,13 @@ const COTI_VERSE=[['inscription','Inscription'],['secours','Secours'],['timbres'
 const COTI_RECU=[['emprunt','Emprunt reçu'],['aide','Aide reçue']];
 const ORDRE_DU_JOUR=["Prière d'ouverture",'Nouvelles familiales','Inscriptions','Épargnes (Principale & Scolaire)','Gestion de la Loto',
   'Opérations de tontines','Remboursement des dettes','Questions diverses','Collation'];
-// Règle 2026 : pénalité 10 %/mois sur le solde après l'échéance.
-// Prêts d'avant septembre (AG <= 7) : arrêtée fin août. Prêts d'après (AG >= 8) : sans plafond, comptée après les 2 mois de délai.
-const moisPenalite=(p,cur)=>Math.max(0,((p.mois_emprunt||0)>=8?cur:Math.min(cur,8))-(p.mois_limite||0));
+// Règle : pénalité 10 % du solde par mois de retard entamé, à partir de l'échéance (2 mois jour pour jour après l'AG d'octroi).
+// Prêts d'avant l'AG du 05/09 (AG <= 7) : pénalité arrêtée au 31 août. Prêts d'après (AG >= 8) : sans plafond.
+const moisRetardPret=(p)=>moisEntames(echeancePret(p),aujourdhui());
+const moisPenalite=(p)=>{const fin=aujourdhui(),plafond=new Date(p.annee||ANNEE,8,1);return moisEntames(echeancePret(p),(p.mois_emprunt||0)>=8||fin<plafond?fin:plafond);};
 const detailPret=(p)=>{
-  const statut=statutPret(p),retard=statut==='retard'?Math.max(0,moisCourant()-(p.mois_limite||0)):0;
-  const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0)),penalite=statut==='retard'?Math.round(solde*0.10*moisPenalite(p,moisCourant())):0;
+  const statut=statutPret(p),retard=statut==='retard'?moisRetardPret(p):0;
+  const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0)),penalite=statut==='retard'?Math.round(solde*0.10*moisPenalite(p)):0;
   return {statut,retard,solde,penalite,total_du:solde+penalite};
 };
 const dateJour=(iso)=>iso?new Date(String(iso).slice(0,10)+'T00:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'}):'';
@@ -1848,7 +1859,7 @@ const construirePDFSituations=(jsPDF,logo,data,liste)=>{
       table({head:[['Crédit','Emprunté','Échéance','Capital','Remboursé','Pénalité','Reste dû','Statut']],
         body:sit.prets.map(p=>[p.type_credit,MOIS[p.mois_emprunt]||'',MOIS[p.mois_limite]||'',pdfF(p.capital),pdfF(p.montant_rembourse||0),p.penalite?pdfF(p.penalite):'',pdfF(p.total_du),p.statut==='solde'?'Soldé':p.statut==='retard'?'En retard':'En cours']),
         columnStyles:{3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right'}}});
-      if(sit.prets.some(p=>p.penalite)){y-=3;doc.setFont('helvetica','italic').setFontSize(7.5).setTextColor(90).text('Pénalités de retard : 10 % par mois sur le solde (arrêtées fin août pour les prêts d\'avant septembre).',M,y);y+=6;}
+      if(sit.prets.some(p=>p.penalite)){y-=3;doc.setFont('helvetica','italic').setFontSize(7.5).setTextColor(90).text('Pénalités : 10 % du solde par mois de retard, dès 2 mois jour pour jour après l\'AG du prêt (arrêtées au 31 août pour les prêts d\'avant l\'AG du 05/09).',M,y);y+=6;}
     }else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun prêt en '+ANNEE+'.',M,y+3);y+=9;}
     titre('Tontine');
     if(sit.tontine.length)table({head:[['Rang','Mois','Statut','Date','Montant']],body:sit.tontine.map(t=>[t.rang,MOIS[t.rang],t.statut,fmtDateFR(t.date_paiement),pdfF(t.pot||120000)+' F']),columnStyles:{4:{halign:'right'}}});
@@ -1920,7 +1931,7 @@ const construirePDFGeneral=(jsPDF,logo,data)=>{
   }
   // 3) Prêts en cours + bilan par AG
   doc.addPage();
-  y=tete('PRÊTS EN COURS ET BILAN PAR AG','Pénalités : 10 % par mois sur le solde, arrêtées fin août pour les prêts d\'avant septembre');
+  y=tete('PRÊTS EN COURS ET BILAN PAR AG','Pénalités : 10 % du solde par mois de retard, dès 2 mois jour pour jour après l\'AG du prêt ; arrêtées au 31 août pour les prêts d\'avant l\'AG du 05/09');
   const prets=lignes.flatMap(l=>l.sit.prets.filter(p=>p.total_du>0).map(p=>({nom:l.m.nom,...p}))).sort((a,b)=>b.total_du-a.total_du);
   if(prets.length)y=tab(y,{head:[['Membre','Crédit','Emprunté (AG)','Échéance (AG)','Capital','Remboursé','Solde','Pénalité','Total dû','Statut']],
     body:prets.map(p=>[p.nom,p.type_credit,MOIS[p.mois_emprunt]||'',MOIS[p.mois_limite]||'',pdfF(p.capital),pdfF(p.montant_rembourse||0),pdfF(p.solde),p.penalite?pdfF(p.penalite):'',pdfF(p.total_du),p.statut==='retard'?'En retard':'En cours']),
@@ -2220,8 +2231,8 @@ function App(){
       const fresh={membres:m||[],reunions:r||[],tontine:t||[],prets:p||[],cotisations:cotsNorm,reports:rep||[],calendrier:cal||[],synthese:[],_maj:new Date().toISOString()};
       // Repli hors ligne : dernier chargement réussi, gardé sur l'appareil du membre connecté (effacé à la déconnexion)
       const ok=[m,r,t,p,cots,cal].every(x=>Array.isArray(x));
-      if(ok){try{localStorage.setItem(cacheKey(),JSON.stringify(fresh))}catch(e){}setData(fresh);setPerime(null);}
-      else{let c=null;try{c=JSON.parse(localStorage.getItem(cacheKey())||'null')}catch(e){}setData(c||fresh);setPerime(c?(c._maj||'inconnue'):'aucune');}
+      if(ok){try{localStorage.setItem(cacheKey(),JSON.stringify(fresh))}catch(e){}majDatesAG(fresh.reunions);setData(fresh);setPerime(null);}
+      else{let c=null;try{c=JSON.parse(localStorage.getItem(cacheKey())||'null')}catch(e){}majDatesAG((c||fresh).reunions);setData(c||fresh);setPerime(c?(c._maj||'inconnue'):'aucune');}
     }catch(e){console.error(e)}
     setLoading(false);
   };
@@ -2241,6 +2252,7 @@ function App(){
     ]);
     const moi=(m||[])[0];
     if(!moi||moi.statut!=='actif'){logout(m?MSG_INACTIF:'Connexion impossible. Vérifiez votre accès internet puis réessayez.');setLoading(false);return;}
+    majDatesAG(cal);
     setMembre({moi,cotisations:cots||[],prets:p||[],reports:rep||[],tontine:t||[],calendrier:cal||[]});
     setLoading(false);
   };
