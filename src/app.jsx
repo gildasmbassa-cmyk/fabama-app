@@ -167,6 +167,7 @@ const beneficiaireDe=(data,m)=>((data&&data.tontine)||[]).find(x=>x.rang===m)?.b
 const moisCourant=()=>{const d=new Date();return (d.getFullYear()-ANNEE)*12+d.getMonth()+1;};
 const fmtDateFR=(iso)=>iso?String(iso).slice(0,10).split('-').reverse().join('/'):'';
 // Vraie date d'une AG pour la pastille (mois réel, pas le mois du cycle) : AG d'avril tenue le 02/05 -> « Mai 02 ».
+const dateJJMM=(d)=>d instanceof Date&&!isNaN(d)?d.toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'}):'—';
 const jourAG=(iso)=>{if(!iso)return null;const [y,m,d]=String(iso).slice(0,10).split('-');if(!m||!d)return null;return {m:MOIS_COURT[+m]||'',d,court:d+'/'+m};};
 // Bilans affichés = calcul à partir des cotisations + tontine
 const bilansAffichage=(data)=>calcBilans(data).map(b=>({mois:b.mois,date_reunion:fmtDateFR(b.date),total_entrees:b.entrees,total_sorties:b.sorties,solde_mois:b.solde,beneficiaire_tontine:b.beneficiaire}));
@@ -889,6 +890,7 @@ function Login({onLogin,message}){
 // ─── TABLEAU DE BORD ──────────────────────────────────────────────────────────
 function TabDashboard({data,setActiveTab}){
   const {reunions=[],membres=[],prets=[]}=data;
+  const [moisGraphe,setMoisGraphe]=useState(null);
 
   // ── Calculs réels ──
   const liste=bilansAffichage(data);
@@ -1039,16 +1041,17 @@ function TabDashboard({data,setActiveTab}){
             const hIn=Math.round((r.total_entrees/maxVal)*65)||2;
             const hOut=Math.round((r.total_sorties/maxVal)*65)||2;
             return(
-              <div key={i} className="bar-group">
+              <button key={i} type="button" className={`bar-group${(moisGraphe??liste[liste.length-1]?.mois)===r.mois?' sel':''}`} onClick={()=>setMoisGraphe(r.mois)} aria-label={`${MOIS[r.mois]} : entrées ${fmt(r.total_entrees)} F, sorties ${fmt(r.total_sorties)} F`}>
                 <div className="bar-wrap">
                   <div className="bar in" style={{height:hIn+'px'}}/>
                   <div className="bar out" style={{height:hOut+'px'}}/>
                 </div>
                 <div className="bar-month">{r.mois===6?'Jun':r.mois===7?'Jul':r.mois===8?'Aoû':MOIS[r.mois]?.slice(0,3)}</div>
-              </div>
+              </button>
             );
           })}
         </div>
+        {(()=>{const g=liste.find(r=>r.mois===(moisGraphe??liste[liste.length-1]?.mois));return g?<div className="chart-detail"><b>{MOIS[g.mois]}</b> · entrées {fmt(g.total_entrees)} F · sorties {fmt(g.total_sorties)} F · solde <b>{fmt(g.solde_mois)} F</b></div>:null;})()}
         <div style={{display:'flex',justifyContent:'space-between',marginTop:8,paddingTop:10,borderTop:'1px solid var(--border)'}}>
           <div style={{fontSize:12,color:'var(--muted)'}}>Bilan {ANNEE} à ce jour</div>
           <div style={{fontSize:14,fontWeight:800,color:'var(--green)'}}>{fmt(solde)} FCFA</div>
@@ -1274,6 +1277,7 @@ function TabPrets({data}){
   const {prets=[]}=data;
   const moisActuel=moisCourant();
   const [filtre,setFiltre]=useState('actifs');
+  const [ouvert,setOuvert]=useState(null);
   const liste=prets.map(p=>{
     const statut=statutPret(p);
     const moisRetard=statut==='retard'?moisRetardPret(p):0;
@@ -1282,7 +1286,7 @@ function TabPrets({data}){
     return {
       membre:p.membre_nom||p.membre||'',type:p.type_credit||p.type||'',capital:p.capital||0,rembourse:p.montant_rembourse||0,
       mois_emprunt:MOIS[p.mois_emprunt]||p.mois_emprunt||'',limite:MOIS[p.mois_limite]||'',
-      statut,mois_retard:moisRetard,penalite,solde,total_du:solde+penalite,
+      statut,mois_retard:moisRetard,penalite,solde,total_du:solde+penalite,p,
     };
   }).sort((a,b)=>({retard:0,encours:1,solde:2}[a.statut]-{retard:0,encours:1,solde:2}[b.statut])||b.total_du-a.total_du);
   const nb={retard:liste.filter(p=>p.statut==='retard').length,encours:liste.filter(p=>p.statut==='encours').length,solde:liste.filter(p=>p.statut==='solde').length};
@@ -1305,8 +1309,8 @@ function TabPrets({data}){
       </div>
       {vus.length===0&&<Empty icon="check" title="Rien à afficher" text="Aucun prêt dans cette catégorie."/>}
       <div className="loans">
-      {vus.map((p,i)=>(
-        <div className="loan" key={i}>
+      {vus.map((p,i)=>{const cle=p.p.id??i,open=ouvert===cle;return(
+        <div className={`loan${open?' open':''}`} key={cle} role="button" tabIndex={0} aria-expanded={open} onClick={()=>setOuvert(open?null:cle)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setOuvert(open?null:cle);}}} style={{cursor:'pointer'}}>
           <div className="loan-top">
             <Avatar name={p.membre}/>
             <div className="row-main">
@@ -1327,8 +1331,19 @@ function TabPrets({data}){
               <div style={{textAlign:'right'}}><div className="note">Reste dû</div><Amt v={p.total_du} tone={p.statut==='retard'?'neg':''}/></div>
             </div>
           )}
+          {open&&(()=>{const remb=(data.cotisations||[]).filter(c=>c.membre_nom===p.membre&&(c.remboursement||0)>0).sort((a,b)=>a.mois-b.mois);
+            const autres=prets.filter(x=>x.membre_nom===p.membre&&x.id!==p.p.id).length;
+            return <div className="loan-detail">
+              <div className="loan-line"><span>Accordé à l’AG du</span><b>{dateJJMM(dateOctroi(p.p))}</b></div>
+              <div className="loan-line"><span>Échéance</span><b>{dateJJMM(echeancePret(p.p))}</b></div>
+              {p.statut!=='solde'&&<div className="loan-line"><span>Arrêt des pénalités</span><b>{!priseAvantSeptembre(p.p)&&!DATES_AG[12]?'à la cassation de décembre':dateJJMM(new Date(finPenalite(p.p).getTime()-864e5))}</b></div>}
+              <div className="loan-line"><span>Capital · remboursé</span><b>{fmt(p.capital)} F · {fmt(p.rembourse)} F</b></div>
+              <div className="loan-sep">Remboursements saisis en AG{autres?' (tous ses prêts)':''}</div>
+              {remb.length?remb.map(c=><div className="loan-line" key={c.mois}><span>AG de {MOIS[c.mois].toLowerCase()}</span><b>{fmt(c.remboursement)} F</b></div>)
+                :<div className="note">Aucun remboursement saisi en AG.</div>}
+            </div>;})()}
         </div>
-      ))}
+      );})}
       </div>
     </div>
   );
@@ -1800,7 +1815,7 @@ Secrétaire Général`;
           <div className="field"><label htmlFor="cq-date">Date</label><input id="cq-date" type="date" lang="fr" value={date} onChange={e=>setDate(e.target.value)}/></div>
         </div>
         <div className="form-row">
-          <div className="field"><label htmlFor="cq-hote">Famille hôte</label><input id="cq-hote" value={hote} onChange={e=>setHote(e.target.value)} placeholder="Nom de la famille"/></div>
+          <div className="field"><label htmlFor="cq-hote">Famille hôte</label><input id="cq-hote" list="cq-familles" value={hote} onChange={e=>setHote(e.target.value)} placeholder="Nom de la famille"/><datalist id="cq-familles">{[...new Set([...(data.membres||[]).filter(m=>String(m.statut||'actif')==='actif').map(m=>m.nom),...(data.calendrier||[]).map(c=>c.famille_nom).filter(Boolean)])].map(n=><option key={n} value={n}/>)}</datalist></div>
           <div className="field"><label htmlFor="cq-heure">Heure</label><input id="cq-heure" value={heure} onChange={e=>setHeure(e.target.value)} placeholder="16h00"/></div>
         </div>
         <div className="field"><label htmlFor="cq-lieu">Lieu</label><input id="cq-lieu" value={lieu} onChange={e=>setLieu(e.target.value)} placeholder="Quartier, adresse"/></div>
@@ -2411,6 +2426,11 @@ function TabCloture({data,onDone}){
           <div className="field"><label htmlFor="cl-taux">Intérêt des prêts (%)</label><input id="cl-taux" type="number" min="0" max="100" inputMode="decimal" value={f.taux} onChange={e=>setF(o=>({...o,taux:e.target.value}))}/></div>
         </div>
         <p style={{fontSize:12.5,color:'var(--muted)',margin:'4px 0 12px'}}>Cagnotte de tontine : {fmt((Number(f.mise)||0)*12)} F par AG. Rang 1 = AG de janvier. Les dates vides se fixeront plus tard dans Communiqué.</p>
+        <button className="btn btn-secondary btn-block" style={{marginBottom:12}} onClick={()=>setF(o=>{
+          const rangs=o.rangs.map((v,i)=>String(v).trim()?v:(((data.tontine||[]).find(t=>t.rang===i+1)||{}).beneficiaire_nom||''));
+          const accueils=o.accueils.map((v,i)=>String(v).trim()?v:hoteDe(data,i+1));
+          return {...o,rangs,accueils};})}><Icon n="copy" size="sm"/>Reprendre l’ordre et les accueils de {EXO}</button>
+        <p style={{fontSize:12,color:'var(--muted)',margin:'-6px 0 12px'}}>Remplit seulement les cases vides ; tu peux ensuite tout modifier.</p>
         <datalist id="cl-noms">{[...nomsMembres,...RESERVES].map(n=><option key={n} value={n}/>)}</datalist>
         <datalist id="cl-familles">{[...nomsMembres,'LIBRE'].map(n=><option key={n} value={n}/>)}</datalist>
         {MOIS.slice(1).map((m,i)=>(
