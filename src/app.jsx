@@ -1122,15 +1122,16 @@ function TabMembres({data,role}){
   const [maj,setMaj]=useState({}); // corrections de contact faites ici par le SG
   const membres=(data.membres||[]).map(m=>maj[m.id]?{...m,...maj[m.id]}:m);
   const sg=role==='Secrétaire général'&&!enArchive();
-  const [edit,setEdit]=useState(null),[saisie,setSaisie]=useState(''),[editMsg,setEditMsg]=useState(null),[editBusy,setEditBusy]=useState(false);
-  const ouvrir=(m)=>{setEdit(m.id);setSaisie(afficheTel(m.telephone||''));setEditMsg(null);};
+  const [edit,setEdit]=useState(null),[saisie,setSaisie]=useState(''),[saisie2,setSaisie2]=useState(''),[editMsg,setEditMsg]=useState(null),[editBusy,setEditBusy]=useState(false);
+  const ouvrir=(m)=>{setEdit(m.id);setSaisie(afficheTel(m.telephone||''));setSaisie2(afficheTel(m.telephone2||''));setEditMsg(null);};
   const enregistrer=async(m)=>{
-    const t=normTel(saisie);
-    if(!telValide(t))return setEditMsg({t:'warn',m:'Numéro trop court ou trop long.'});
+    const t=normTel(saisie),t2=normTel(saisie2);
+    if(!telValide(t)||!telValide(t2))return setEditMsg({t:'warn',m:'Numéro trop court ou trop long.'});
     setEditBusy(true);setEditMsg(null);
     try{const v=await supaFetch('/rest/v1/rpc/maj_telephone',{method:'POST',body:JSON.stringify({p_membre:m.id,p_telephone:t})});
-      setMaj(x=>({...x,[m.id]:{...(x[m.id]||{}),telephone:v||null}}));
-      if(v&&!telCameroun(v))setEditMsg({t:'warn',m:AVERT_TEL,fin:true});else setEdit(null);}
+      const v2=await supaFetch('/rest/v1/rpc/maj_telephone2',{method:'POST',body:JSON.stringify({p_membre:m.id,p_telephone:t2})});
+      setMaj(x=>({...x,[m.id]:{...(x[m.id]||{}),telephone:v||null,telephone2:v2||null}}));
+      if((v&&!telCameroun(v))||(v2&&!telCameroun(v2)))setEditMsg({t:'warn',m:AVERT_TEL,fin:true});else setEdit(null);}
     catch(ex){setEditMsg({t:'warn',m:'Enregistrement impossible : '+(ex.message||'réessayez.')});}
     setEditBusy(false);
   };
@@ -1165,7 +1166,7 @@ function TabMembres({data,role}){
                 <div className="row-title">{m.nom}</div>
                 <div className="row-sub">
                   <Chip tone={m.statut==='actif'?'ok':m.statut==='debiteur'?'danger':'neutral'}>{m.statut==='actif'?'Actif':m.statut==='inactif'?'Inactif':(m.statut||'Statut ?')}</Chip>
-                  {m.telephone?<a className="tel-lien" href={`tel:${m.telephone}`}>{afficheTel(m.telephone)}</a>:<span className="tel-vide">Contact non renseigné</span>}
+                  {m.telephone||m.telephone2?[m.telephone,m.telephone2].filter(Boolean).map(t=><a key={t} className="tel-lien" href={`tel:${t}`}>{afficheTel(t)}</a>):<span className="tel-vide">Contact non renseigné</span>}
                   {sg&&edit!==m.id&&<button className="tel-edit" onClick={()=>ouvrir(m)} aria-label={`Modifier le contact de ${m.nom}`}>Modifier</button>}
                 </div>
                 <div className="row-sub">
@@ -1174,6 +1175,7 @@ function TabMembres({data,role}){
                 </div>
                 {sg&&edit===m.id&&<div className="tel-form">
                   <input type="tel" inputMode="tel" autoComplete="off" placeholder="+237 6XX XX XX XX" value={saisie} onChange={e=>setSaisie(e.target.value)} aria-label={`Contact de ${m.nom}`}/>
+                  <input type="tel" inputMode="tel" autoComplete="off" placeholder="2e numéro (facultatif)" value={saisie2} onChange={e=>setSaisie2(e.target.value)} aria-label={`Deuxième numéro de ${m.nom}`}/>
                   {editMsg&&editMsg.fin
                     ?<button className="btn btn-secondary btn-sm" onClick={()=>setEdit(null)}>OK</button>
                     :<><button className="btn btn-primary btn-sm" disabled={editBusy} onClick={()=>enregistrer(m)}>{editBusy?'…':'Enregistrer'}</button>
@@ -2189,18 +2191,19 @@ function MotDePasse({moi}){
 }
 
 function ContactPhoto({moi,onMoi}){
-  const [tel,setTel]=useState(afficheTel(moi.telephone||'')),[msg,setMsg]=useState(null),[busy,setBusy]=useState(false);
+  const [tel,setTel]=useState(afficheTel(moi.telephone||'')),[tel2,setTel2]=useState(afficheTel(moi.telephone2||'')),[msg,setMsg]=useState(null),[busy,setBusy]=useState(false);
   const [pMsg,setPMsg]=useState(null),[pBusy,setPBusy]=useState(false);
   const archive=enArchive();
   const majMoi=(p)=>{if(onMoi)onMoi(p);};
   const enregistrer=async(e)=>{
     e.preventDefault();setMsg(null);
-    const t=normTel(tel);
-    if(!telValide(t))return setMsg({t:'warn',m:'Numéro trop court ou trop long.'});
+    const t=normTel(tel),t2=normTel(tel2);
+    if(!telValide(t)||!telValide(t2))return setMsg({t:'warn',m:'Numéro trop court ou trop long.'});
     setBusy(true);
     try{const v=await supaFetch('/rest/v1/rpc/maj_telephone',{method:'POST',body:JSON.stringify({p_membre:moi.id,p_telephone:t})});
-      majMoi({telephone:v||null});setTel(afficheTel(v||''));
-      setMsg(v&&!telCameroun(v)?{t:'warn',m:AVERT_TEL}:{t:'success',m:v?'Contact enregistré.':'Contact retiré.'});}
+      const v2=await supaFetch('/rest/v1/rpc/maj_telephone2',{method:'POST',body:JSON.stringify({p_membre:moi.id,p_telephone:t2})});
+      majMoi({telephone:v||null,telephone2:v2||null});setTel(afficheTel(v||''));setTel2(afficheTel(v2||''));
+      setMsg((v&&!telCameroun(v))||(v2&&!telCameroun(v2))?{t:'warn',m:AVERT_TEL}:{t:'success',m:v||v2?'Contact enregistré.':'Contact retiré.'});}
     catch(ex){setMsg({t:'warn',m:'Enregistrement impossible : '+(ex.message||'réessayez plus tard.')});}
     setBusy(false);
   };
@@ -2242,10 +2245,12 @@ function ContactPhoto({moi,onMoi}){
       <form onSubmit={enregistrer} style={{marginTop:14}}>
         <div className="field"><label htmlFor="mb-tel">Mon contact (téléphone)</label>
           <input id="mb-tel" type="tel" inputMode="tel" autoComplete="tel" placeholder="+237 6XX XX XX XX" value={tel} onChange={e=>setTel(e.target.value)} disabled={archive}/></div>
+        <div className="field"><label htmlFor="mb-tel2">Second numéro (facultatif)</label>
+          <input id="mb-tel2" type="tel" inputMode="tel" autoComplete="off" placeholder="+237 6XX XX XX XX" value={tel2} onChange={e=>setTel2(e.target.value)} disabled={archive}/></div>
         <button className="btn btn-primary btn-block" disabled={busy||archive}><Icon n="phone" size="sm"/>{busy?'Enregistrement…':'Enregistrer mon contact'}</button>
         {msg&&<div style={{marginTop:12}}><Alert type={msg.t}>{msg.m}</Alert></div>}
       </form>
-      <p className="contact-note">Facultatif. Visible seulement par vous et le Bureau, jamais sans connexion. Laissez vide et enregistrez pour retirer le numéro.</p>
+      <p className="contact-note">Facultatif. Visible seulement par vous et le Bureau, jamais sans connexion. Laissez un champ vide et enregistrez pour retirer ce numéro.</p>
     </div>
   );
 }
@@ -2362,7 +2367,7 @@ function EspaceMembre({d,onLogout,onAnnee,onMoi}){
           <div className="tab-content">
             <div className="card">
               <div className="mb-hello" style={{margin:0}}><PhotoAvatar m={moi} size={48}/><div><div className="mb-hello-n">{moi.nom}</div><div className="mb-hello-s">{moi.role||'Membre'}</div></div></div>
-              <dl className="mb-kv"><dt>ID membre</dt><dd>{moi.code_membre}</dd><dt>Statut</dt><dd>Actif</dd><dt>Contact</dt><dd>{moi.telephone?afficheTel(moi.telephone):'—'}</dd></dl>
+              <dl className="mb-kv"><dt>ID membre</dt><dd>{moi.code_membre}</dd><dt>Statut</dt><dd>Actif</dd><dt>Contact</dt><dd>{[moi.telephone,moi.telephone2].filter(Boolean).map(afficheTel).join(' · ')||'—'}</dd></dl>
               <p className="note">Nom, ID ou statut à corriger ? Signalez-le au Secrétaire général.</p>
             </div>
             <Sec title="Contact et photo"/>
@@ -2572,7 +2577,7 @@ function App(){
     await chargerExercice();
     const q=(p,o)=>supaFetch(p,o).catch(()=>null);
     const [m,cots,p,rep,t,cal]=await Promise.all([
-      q('/rest/v1/membres?select=id,nom,telephone,photo_maj,role,statut,code_membre'),
+      q('/rest/v1/membres?select=id,nom,telephone,telephone2,photo_maj,role,statut,code_membre'),
       q('/rest/v1/cotisations?select=mois,inscription,secours,timbres,epargne,loto,tontine_versee,remboursement,interets,emprunt,aide,frais_collation,total&annee=eq.'+ANNEE+'&order=mois.asc'),
       q('/rest/v1/prets?select=*&annee=eq.'+ANNEE+''),
       q('/rest/v1/reports_impayes?select=*'),
