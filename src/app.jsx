@@ -69,7 +69,7 @@ const supa={
 const FABAMA_DATA=()=>`
 ASSOCIATION FABAMA ${ANNEE} — RÈGLES
 - 12 rangs tontine, mise 10 000 FCFA/rang → Pot 120 000 FCFA/mois (rang N = AG du mois N)
-- Taux intérêt prêts : 10% janv–sept / 0% oct–déc ; intérêts payés à l'AG où le prêt est accordé
+- Taux intérêt prêts : 10 % toute l'année, prélevés à l'AG où le prêt est accordé
 - Sorties d'un mois = capital prêté + aides + tontine versée + kola
 
 FORMAT COMMUNIQUÉ FABAMA :
