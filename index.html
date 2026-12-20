@@ -623,6 +623,8 @@ button.row{cursor:pointer}button.row:active{background:var(--line2)}
 .entry-body .out label{color:var(--danger)}
 .entry-sep{grid-column:1/-1;font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--ink3);margin-top:4px}
 .savebar{position:sticky;bottom:calc(82px + env(safe-area-inset-bottom,0px));background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:var(--sh-2);padding:12px 12px 12px 16px;display:flex;gap:12px;align-items:center;margin-top:14px;z-index:5}
+.savebar-space{display:none}
+@media(max-width:899px){.savebar{position:fixed;left:12px;right:12px;bottom:calc(66px + env(safe-area-inset-bottom,0px));margin:0;z-index:205}.savebar-space{display:block;height:90px}}
 .savebar .tot{flex:1;min-width:0;font-size:12px;color:var(--ink2);line-height:1.5}
 .savebar .tot b{font-size:15px;color:var(--ink);font-variant-numeric:tabular-nums}
 
