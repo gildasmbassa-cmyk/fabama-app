@@ -306,7 +306,7 @@ const ICONS={
 };
 function Icon({n,size='',className=''}){return <svg className={`ico ico-${n} ${size} ${className}`} viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[n]||''}/></svg>}
 const PALETTE=[['#e7f1e8','#1f5a2e'],['#fbf3d9','#765800'],['#eaf1fb','#1d5bbf'],['#f3e9f6','#6b2c91'],['#fdecea','#9a2a1c'],['#e4f3ef','#0f6b5c']];
-const initialesNom=(n)=>String(n||'?').replace(/^(Mtre|Mme|M\.)\s+/i,'').split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]).join('').toUpperCase();
+const initialesNom=(n)=>{const w=String(n||'?').replace(/^(Mtre|Mme|M\.)\s+/i,'').split(/\s+/).filter(Boolean);const p=w.filter(x=>!/^(à|a|de|du|des|la|le|et)$/i.test(x));return (p.length?p:w).slice(0,2).map(x=>x[0]).join('').toUpperCase();};
 function Avatar({name,size=40}){let h=0;for(const c of String(name||''))h=(h*31+c.charCodeAt(0))>>>0;const [bg,fg]=PALETTE[h%PALETTE.length];return <div className="avatar" style={{background:bg,color:fg,width:size,height:size,fontSize:Math.round(size*0.34)}}>{initialesNom(name)}</div>}
 function PhotoAvatar({m,name,size=40}){
   const [src,setSrc]=useState(null);
@@ -857,7 +857,7 @@ function Login({onLogin,message}){
       <main className="lg-card" aria-live="polite">
         {etape==='choix'&&(
           <>
-            <h2 className="lg-title">Comment souhaitez-vous vous connecter ?</h2>
+            <h2 className="lg-title">Comment souhaitez-vous vous connecter ?</h2>
             <div className="lg-choices" role="radiogroup" aria-label="Espace de connexion"
               onKeyDown={e=>{if(['ArrowDown','ArrowUp','ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();const n=espace==='membre'?'bureau':'membre';setEspace(n);const b=document.getElementById('lg-c-'+n);b&&b.focus();}}}>
               {carte('membre','users','Membres','Espace personnel (membres actifs)')}
@@ -968,6 +968,8 @@ function TabDashboard({data,setActiveTab}){
   const pretsEnRetard=retards.length;
   const retardCapital=retards.reduce((s,p)=>s+p.solde,0),retardPenalites=retards.reduce((s,p)=>s+p.penalite,0);
   const dernierRang=[...(data.tontine||[])].filter(t=>t.statut==='Reçu').sort((a,b)=>b.rang-a.rang)[0];
+  const prochainRang=[...(data.tontine||[])].filter(t=>t.statut!=='Reçu').sort((a,b)=>a.rang-b.rang)[0];
+  const rangAffiche=prochainRang||dernierRang;
 
   // ── Prochaine réunion (mois suivant le dernier tenu) ──
   const prochainMois=reunions.length?prochaineAG(reunions):0;
@@ -1011,7 +1013,7 @@ function TabDashboard({data,setActiveTab}){
             <div className="hero-item-val">{reunionsTenues}/12</div>
           </div>
         </div>
-        <button className="hero-cta" onClick={()=>setActiveTab('reunions')}>Voir les mouvements →</button>
+        <button className="hero-cta" onClick={()=>setActiveTab('reunions')}>Voir le détail des AG →</button>
       </div>
 
       {/* KPI */}
@@ -1063,10 +1065,10 @@ function TabDashboard({data,setActiveTab}){
         <div className="alert-item">
           <div className="alert-dot green"/>
           <div className="alert-info">
-            <div className="alert-info-title">{dernierRang?`Rang tontine n°${dernierRang.rang} — ${MOIS[dernierRang.rang]}`:'Tontine'}</div>
-            <div className="alert-info-sub">{dernierRang?`Bénéficiaire : ${dernierRang.beneficiaire_nom}`:'Aucun rang versé'}</div>
+            <div className="alert-info-title">{rangAffiche?`${prochainRang?'Prochain rang':'Rang'} tontine n°${rangAffiche.rang} — ${MOIS[rangAffiche.rang]}`:'Tontine'}</div>
+            <div className="alert-info-sub">{rangAffiche?`Bénéficiaire : ${rangAffiche.beneficiaire_nom}`:'Aucun rang'}</div>
           </div>
-          {dernierRang&&<Chip tone="ok" icon="check">Reçu</Chip>}
+          {rangAffiche&&(prochainRang?<Chip tone="warn" icon="clock">À verser</Chip>:<Chip tone="ok" icon="check">Reçu</Chip>)}
         </div>
       </div>
 
@@ -1083,6 +1085,7 @@ function TabDashboard({data,setActiveTab}){
           <div className="next-meeting-title">AG {prochainNom} {ANNEE}</div>
           <div className="next-meeting-sub">Famille hôte : {hoteDe(data,prochainMois)||'À confirmer'}</div>
           <div className="next-meeting-tag">{(()=>{const r=reunions.find(x=>x.mois===prochainMois);return r&&r.date_reunion?`AG du ${fmtDateFR(r.date_reunion)}`:'Date à confirmer';})()}</div>
+          {(()=>{const r=reunions.find(x=>x.mois===prochainMois);return !enArchive()&&prochainMois>=1&&prochainMois<=12&&!(r&&r.date_reunion)?<button className="section-link" style={{marginTop:6,padding:0}} onClick={()=>setActiveTab('communique')}>Fixer la date →</button>:null;})()}
         </div>
       </div>
 
@@ -1170,7 +1173,7 @@ function TabMembres({data,role}){
         <button className="icon-btn" onClick={exportXL} disabled={xlEnCours} title="Exporter en Excel (document officiel)" aria-label="Exporter la liste en Excel"><Icon n="download"/></button>
       </div>
       <div className="export-pdf">
-        <button className="export-card" onClick={pdfTous} disabled={pdfEnCours||!filtres.length} aria-label="Télécharger les situations individuelles en PDF"><Icon n="users"/><span><b>Situations</b><small>{pdfEnCours?'Génération…':`${avecMvt.length} fiches · 1 PDF`}</small></span></button>
+        <button className="export-card" onClick={pdfTous} disabled={pdfEnCours||!filtres.length} aria-label="Télécharger les situations individuelles en PDF"><Icon n="users"/><span><b>Situations</b><small>{pdfEnCours?'Génération…':`${avecMvt.length} membres avec mouvements · 1 PDF`}</small></span></button>
         <button className="export-card" onClick={pdfGeneral} disabled={pdfEnCours} aria-label="Télécharger l'export général en PDF"><Icon n="chart"/><span><b>Export général</b><small>{pdfEnCours?'Génération…':'Tous les mois · tous les membres'}</small></span></button>
       </div>
       <div className="list-meta">{filtres.length} membre{filtres.length>1?'s':''}{search?` sur ${membres.length}`:''}</div>
@@ -1360,7 +1363,7 @@ function TabPrets({data}){
       </div>
       {reportsTotal>0&&<Alert type="warn">Impayés 2025 non apurés : <b>{fmt(reportsTotal)} F</b>, suivis dans l’écran Impayés.</Alert>}
       <div className="segmented full" role="tablist" style={{marginBottom:14}}>
-        {[['actifs','En cours',nb.retard+nb.encours],['retard','En retard',nb.retard],['solde','Soldés',nb.solde],['tous','Tous',liste.length]].map(([k,l,c])=>(
+        {[['actifs','En cours',nb.retard+nb.encours],nb.encours>0&&nb.retard>0&&['retard','En retard',nb.retard],['solde','Soldés',nb.solde],['tous','Tous',liste.length]].filter(Boolean).map(([k,l,c])=>(
           <button key={k} className={filtre===k?'on':''} onClick={()=>setFiltre(k)} role="tab" aria-selected={filtre===k}>{l}<span className="cnt">{c}</span></button>
         ))}
       </div>
@@ -1383,7 +1386,7 @@ function TabPrets({data}){
           {p.statut!=='solde'&&(
             <div className="loan-foot">
               {p.statut==='retard'
-                ?<span className="late"><Icon n="alert" size="sm"/><span>{p.mois_retard} mois de retard{p.penalite?<><br/><span style={{fontWeight:500}}>pénalité {fmt(p.penalite)} F</span></>:''}</span></span>
+                ?<span className="late"><Icon n="alert" size="sm"/><span>{p.mois_retard} mois de retard{p.penalite?<><br/><span style={{fontWeight:500}}>pénalité {fmt(p.penalite)} F</span></>:<><br/><span style={{fontWeight:500}}>pas de pénalité : arrêt des pénalités avant l’échéance</span></>}</span></span>
                 :<span className="note">Échéance : {p.limite||'—'}</span>}
               <div style={{textAlign:'right'}}><div className="note">Reste dû</div><Amt v={p.total_du} tone={p.statut==='retard'?'neg':''}/></div>
             </div>
@@ -1457,6 +1460,12 @@ function TabDetailAG({data,onSaved}){
   const [filtre,setFiltre]=useState('');
 
   const MEMBRES_LISTE=(data.membres||[]).map(m=>m.nom).filter(Boolean); // liste lue en base
+  const inactif=Object.fromEntries((data.membres||[]).map(m=>[m.nom,String(m.statut||'actif')!=='actif']));
+  const [voirInactifs,setVoirInactifs]=useState(false);
+  // Rappel de ce que doit le membre (prêts en cours + impayés reportés), même calcul que l'onglet Prêts
+  const duDe=(nom)=>{const pr=(data.prets||[]).filter(p=>p.membre_nom===nom).map(detailPret).filter(p=>p.statut!=='solde');
+    const rp=(data.reports||[]).filter(r=>r.membre_nom===nom&&(r.reste_a_payer||0)>0);
+    return {pret:pr.reduce((s,p)=>s+p.total_du,0),pen:pr.reduce((s,p)=>s+p.penalite,0),retard:pr.some(p=>p.statut==='retard'),report:rp.reduce((s,r)=>s+(r.reste_a_payer||0),0)};};
   const emptyRow=(nom)=>({membre_nom:nom,epargne:0,loto:0,tontine_versee:0,remboursement:0,interets:0,emprunt:0,aide:0,frais_collation:0});
   const [rows,setRows]=useState(MEMBRES_LISTE.map(emptyRow));
   const updateRow=(i,field,val)=>{const r=[...rows];r[i]={...r[i],[field]:Number(val)||0};setRows(r);};
@@ -1525,7 +1534,7 @@ function TabDetailAG({data,onSaved}){
       </div>
       <div className="segmented full" style={{marginBottom:16}}>
         <button className={mode==='voir'?'on':''} onClick={()=>setMode('voir')}><Icon n="eye" size="sm"/>Consulter</button>
-        <button className={mode==='saisir'?'on':''} onClick={passerEnSaisie}><Icon n="edit" size="sm"/>{cotsMonth.length?'Modifier':'Saisir'}</button>
+        <button className={mode==='saisir'?'on':''} onClick={()=>{if(mode!=='saisir'&&cotsMonth.length&&agTenue(data.reunions,moisSel)&&!confirm(`L’AG de ${MOIS[moisSel]} est déjà enregistrée. Modifier ses montants ?`))return;passerEnSaisie();}}><Icon n="edit" size="sm"/>{cotsMonth.length?'Modifier':'Saisir'}</button>
       </div>
 
       {mode==='voir'&&(
@@ -1540,6 +1549,8 @@ function TabDetailAG({data,onSaved}){
               {recDivMois>0&&<div className="row"><div className="row-main"><div className="row-title">{reuMois.libelle_recettes||'Recettes diverses'}</div><div className="row-sub">Entrée hors cotisations</div></div><Amt v={recDivMois} tone="pos"/></div>}
               {depDivMois>0&&<div className="row"><div className="row-main"><div className="row-title">{reuMois.libelle_depenses||'Dépenses diverses'}</div><div className="row-sub">Sortie de caisse</div></div><Amt v={depDivMois} tone="neg"/></div>}
             </div>}
+            {(()=>{const versants=new Set(cotsMonth.map(c=>c.membre_nom));const abs=(data.membres||[]).filter(m=>String(m.statut||'actif')==='actif'&&!versants.has(m.nom)).map(m=>m.nom);
+              return abs.length?<div className="notice warn" style={{marginBottom:12}}><Icon n="alert" size="sm"/><div><b>{abs.length} actif{abs.length>1?'s':''} sans versement :</b> {abs.join(' · ')}</div></div>:null;})()}
             <div className="list-meta">{cotsMonth.length} membre{cotsMonth.length>1?'s ont':' a'} cotisé · du plus grand au plus petit montant</div>
             <div className="list">
               {[...cotsMonth].sort((a,b)=>(b.total||0)-(a.total||0)).map((c,i)=>(
@@ -1565,6 +1576,8 @@ function TabDetailAG({data,onSaved}){
           {rows.map((r,i)=>{
             if(filtre&&!sansAccent(r.membre_nom).includes(sansAccent(filtre)))return null;
             const open=ouvert===i, te=totalRow(r), ts=sortiesRow(r);
+            if(inactif[r.membre_nom]&&!voirInactifs&&!filtre&&!te&&!ts)return null;
+            const du=open?duDe(r.membre_nom):null;
             return(
               <div className={`entry${open?' open':''}`} key={r.membre_nom}>
                 <button className="row" onClick={()=>setOuvert(open?-1:i)} aria-expanded={open}>
@@ -1577,6 +1590,9 @@ function TabDetailAG({data,onSaved}){
                 </button>
                 {open&&(
                   <div className="entry-body">
+                    {du&&(du.pret>0||du.report>0)&&<div className="entry-sep" style={{gridColumn:'1/-1',textTransform:'none',letterSpacing:0,color:du.retard||du.report?'var(--danger)':'var(--ink2)'}}>
+                      {du.pret>0&&<>Prêt à rembourser : {fmt(du.pret)} F{du.pen?` (dont pénalités ${fmt(du.pen)} F)`:''}</>}{du.pret>0&&du.report>0?' · ':''}{du.report>0&&<>Impayé reporté : {fmt(du.report)} F</>}
+                    </div>}
                     <div className="entry-sep">Entrées</div>
                     {CHAMPS_ENTREES.map(([f,l])=>(
                       <div key={f}><label htmlFor={`${i}-${f}`}>{l}</label><input id={`${i}-${f}`} type="number" inputMode="numeric" min="0" step="500" value={r[f]||''} placeholder="0" onChange={e=>updateRow(i,f,e.target.value)}/></div>
@@ -1590,9 +1606,11 @@ function TabDetailAG({data,onSaved}){
               </div>
             );
           })}
+          {(()=>{const n=rows.filter(r=>inactif[r.membre_nom]&&!totalRow(r)&&!sortiesRow(r)).length;return n&&!filtre?<button className="btn btn-ghost btn-block" style={{marginTop:4}} onClick={()=>setVoirInactifs(!voirInactifs)}>{voirInactifs?`Masquer les ${n} inactifs`:`Afficher les ${n} membres inactifs`}</button>:null;})()}
+          <div className="savebar-space"/>
           {saveMsg&&<div style={{marginTop:12}}><Alert type={saveMsg.startsWith('✅')?'success':saveMsg.startsWith('⚠️')?'warn':'danger'}>{saveMsg.replace(/^(✅|⚠️|❌|🔒)\s*/,'')}</Alert></div>}
           <div className="savebar">
-            <div className="tot">Entrées <b>{fmt(totalEntrees)} F</b><br/>Sorties <b style={{color:'var(--danger)'}}>{fmt(totalSorties)} F</b> · {rows.filter(r=>totalRow(r)>0||sortiesRow(r)>0).length}/{rows.length} membres</div>
+            <div className="tot">Entrées <b>{fmt(totalEntrees)} F</b><br/>Sorties <b style={{color:'var(--danger)'}}>{fmt(totalSorties)} F</b> · {rows.filter(r=>!inactif[r.membre_nom]&&(totalRow(r)>0||sortiesRow(r)>0)).length}/{rows.filter(r=>!inactif[r.membre_nom]).length} actifs saisis</div>
             <button className="btn btn-ghost btn-sm" onClick={()=>{if(confirm('Vider le formulaire ? La base n’est touchée que si vous enregistrez ensuite, et une remise à zéro sera redemandée.'))setRows(MEMBRES_LISTE.map(emptyRow));}} aria-label="Vider le formulaire"><Icon n="trash" size="sm"/></button>
             <button className="btn btn-primary" onClick={saveToSupabase} disabled={saving}><Icon n="save" size="sm"/>{saving?'Envoi…':'Enregistrer'}</button>
           </div>
@@ -1607,13 +1625,14 @@ function TabSynthese({data}){
   const liste=[...calcSynthese(data)].sort((a,b)=>b.total_cotise-a.total_cotise);
   const totalCotise=liste.reduce((s,m)=>s+(m.total_cotise||0),0);
   const totalEpargne=liste.reduce((s,m)=>s+(m.epargne||0),0);
+  const recDiv=(data.reunions||[]).reduce((s,r)=>s+(Number(r.recettes_diverses)||0),0);
   const [xlEnCours,lancerXL]=useExportExcel();
   const exportXL=()=>lancerXL('synthese',data);
   const max=Math.max(1,...liste.map(m=>m.total_cotise||0));
   return(
     <div className="tab-content">
       <div className="stats">
-        <Stat label="Total cotisé" value={fmt(totalCotise)} unit="F" tone="brand" icon="up"/>
+        <Stat label="Total cotisé" value={fmt(totalCotise)} unit="F" tone="brand" icon="up" hint={recDiv?`Versements des membres. Recettes diverses (${fmt(recDiv)} F) en plus dans la caisse.`:'Versements des membres'}/>
         <Stat label="dont épargne" value={fmt(totalEpargne)} unit="F" icon="wallet"/>
       </div>
       <div className="sec"><h2>{liste.length} membres · par total cotisé</h2><button className="section-link" onClick={exportXL} disabled={xlEnCours||!liste.length} title="Synthèse annuelle + synthèse membres + récapitulatif de chaque AG" style={{display:'flex',alignItems:'center',gap:4}}><Icon n="download" size="sm"/>{xlEnCours?'Export…':'Excel'}</button></div>
@@ -1621,13 +1640,14 @@ function TabSynthese({data}){
       <div className="list">
         {liste.map((m,i)=>{
           const [pres,tot]=String(m.reunions||'0/0').split('/').map(Number);
-          const parts=[m.epargne>0&&`Épargne ${fmt(m.epargne)}`,m.tontine>0&&`Tontine reçue ${fmt(m.tontine)}`,m.emprunts>0&&`Emprunts ${fmt(m.emprunts)}`].filter(Boolean);
+          const recu=[m.tontine>0&&`tontine ${fmt(m.tontine)}`,m.emprunts>0&&`emprunts ${fmt(m.emprunts)}`].filter(Boolean);
           return(
             <div className="row" key={i}>
               <div className="rank todo" style={{borderStyle:'solid',borderColor:'var(--line)',width:28,height:28,fontSize:12}}>{i+1}</div>
               <div className="row-main">
                 <div className="row-title">{m.membre}</div>
-                <div className="row-sub">{parts.join(' · ')||'—'}</div>
+                <div className="row-sub">{m.epargne>0?`dont épargne ${fmt(m.epargne)}`:'—'}</div>
+                {recu.length>0&&<div className="row-sub" style={{color:'var(--ink3)'}}>Reçu : {recu.join(' · ')}</div>}
                 <div style={{marginTop:6}}><Progress value={m.total_cotise} max={max}/></div>
               </div>
               <div className="row-right">
@@ -1849,7 +1869,7 @@ Secrétaire Général`;
         </div>
         <div className="field"><label htmlFor="cq-lieu">Lieu</label><input id="cq-lieu" value={lieu} onChange={e=>setLieu(e.target.value)} placeholder="Quartier, adresse"/></div>
         <div className="field" style={{marginBottom:18}}><label htmlFor="cq-rep">Repères / itinéraire</label><input id="cq-rep" value={reperes} onChange={e=>setReperes(e.target.value)} placeholder="Comment trouver le lieu"/></div>
-        <button className="btn btn-primary btn-block" onClick={generate}><Icon n="megaphone" size="sm"/>Générer le communiqué</button>
+        <button className="btn btn-primary btn-block" onClick={generate}><Icon n="megaphone" size="sm"/>Enregistrer la date et générer</button>
         {saveMsg&&<div style={{marginTop:12,marginBottom:-12}}><Alert type={saveMsg.startsWith('⚠️')?'warn':'success'}>{saveMsg.replace(/^(✅|⚠️|📌)\s*/,'')}</Alert></div>}
       </div>
       {texte&&(
@@ -2701,7 +2721,7 @@ function App(){
   ].filter(t=>enArchive()?!['detail','communique','cloture'].includes(t.id):(t.id!=='cloture'||role==='Secrétaire général'));
   const courant=TABS.find(t=>t.id===activeTab)||TABS[0];
   const changerAnnee=()=>{setActiveTab('dashboard');loadData(auth);};
-  const BNAV=['dashboard','membres','prets','reunions'];
+  const BNAV=enArchive()?['dashboard','membres','prets','reunions']:['dashboard','membres','prets','detail'];
   const MORE_TABS=TABS.filter(t=>!BNAV.includes(t.id));
   const pretsRetard=(data.prets||[]).some(p=>statutPret(p)==='retard');
   const aller=(id)=>{setActiveTab(id);setShowMore(false);setShowUserMenu(false);const m=document.querySelector('.app-main');if(m)m.scrollTop=0;};
@@ -2723,7 +2743,7 @@ function App(){
         </div>
         <div className="header-right">
           <ChoixAnnee onChange={changerAnnee}/>
-          {impayes167k&&<button className="header-icon" title="Impayés à recouvrer" aria-label="Voir les impayés" onClick={()=>aller('reports')}><Icon n="bell"/><span className="dot"/></button>}
+          {impayes167k&&<button className="header-icon" title="Impayés à recouvrer" aria-label="Voir les impayés" onClick={()=>aller('reports')}><Icon n="wallet"/><span className="dot"/></button>}
           <button className="header-avatar" aria-label="Mon compte" aria-expanded={showUserMenu} onClick={()=>setShowUserMenu(!showUserMenu)}>
             {initiales}
             <div className={`user-dropdown${showUserMenu?' open':''}`} onClick={e=>e.stopPropagation()}>
