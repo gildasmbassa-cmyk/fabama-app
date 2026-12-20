@@ -1480,10 +1480,29 @@ function TabSynthese({data}){
 }
 
 // ─── REPORTS (IMPAYÉS) ────────────────────────────────────────────────────────
-function TabReports({data={}}){
+function TabReports({data={},role,onSaved}){
   const reports=(data.reports||[]).filter(r=>(r.reste_a_payer||0)>0);
   const total=reports.reduce((s,r)=>s+(r.reste_a_payer||0),0);
   const personnes=new Set(reports.map(r=>r.membre_nom)).size;
+  const peutPayer=!enArchive()&&(role==='Trésorière'||role==='Secrétaire général');
+  const soldes=peutPayer?(data.reports||[]).filter(r=>(r.reste_a_payer||0)<=0&&(r.montant_rembourse||0)>0):[];
+  const [ouvert,setOuvert]=useState(null);
+  const [montant,setMontant]=useState('');
+  const [note,setNote]=useState('');
+  const [enCours,setEnCours]=useState(false);
+  const [msg,setMsg]=useState(null);
+  const ouvrir=(id)=>{setOuvert(ouvert===id?null:id);setMontant('');setNote('');setMsg(null);};
+  const enregistrer=async(r,signe)=>{
+    const v=Math.round(Number(montant)||0);
+    if(v<=0){setMsg({type:'warn',t:'Saisis un montant.'});return;}
+    setEnCours(true);setMsg(null);
+    try{
+      const x=await supaFetch('/rest/v1/rpc/payer_report',{method:'POST',body:JSON.stringify({p_id:r.id,p_montant:signe*v,p_note:note||null})});
+      setMsg({type:'success',t:`${signe>0?'Paiement':'Correction'} enregistré${signe>0?'':'e'}. Reste à payer : ${fmt(x&&x.reste)} F.`});
+      setMontant('');setNote('');onSaved&&onSaved();
+    }catch(e){setMsg({type:'danger',t:'Non enregistré : '+(e&&e.message||e)});}
+    setEnCours(false);
+  };
   if(!reports.length)return <div className="tab-content"><Empty icon="check" title="Aucun impayé" text="Tous les reports des années précédentes sont apurés."/></div>;
   return(
     <div className="tab-content">
@@ -1495,16 +1514,33 @@ function TabReports({data={}}){
           <div><div className="l">Dossiers</div><div className="n">{reports.length}</div></div>
         </div>
       </div>
+      {peutPayer&&<p className="intro">Touche un impayé pour enregistrer un paiement. L’argent encaissé en AG se saisit aussi dans la Saisie AG (colonne Rembours.), pour que la caisse le compte.</p>}
       <div className="list">
-        {reports.map((r,i)=>(
-          <div className="row" key={i}>
+        {[...reports,...soldes].map((r,i)=>(
+          <React.Fragment key={r.id||i}>
+          <div className="row" role={peutPayer?'button':undefined} tabIndex={peutPayer?0:undefined} style={peutPayer?{cursor:'pointer'}:undefined}
+            onClick={peutPayer?()=>ouvrir(r.id):undefined} onKeyDown={peutPayer?(e=>{if(e.key==='Enter')ouvrir(r.id);}):undefined} aria-expanded={peutPayer?ouvert===r.id:undefined}>
             <Avatar name={r.membre_nom}/>
             <div className="row-main">
               <div className="row-title">{r.membre_nom}</div>
               <div className="row-sub"><Chip tone="neutral">{r.type_report} {r.annee_source}</Chip><span>dû {fmt(r.montant_du)}{r.penalite?` + pénalité ${fmt(r.penalite)}`:''}</span></div>
             </div>
-            <div className="row-right"><Amt v={r.reste_a_payer} tone="neg"/>{r.montant_rembourse>0&&<span className="note">versé {fmt(r.montant_rembourse)}</span>}</div>
+            <div className="row-right">{(r.reste_a_payer||0)>0?<Amt v={r.reste_a_payer} tone="neg"/>:<Chip tone="ok">Soldé</Chip>}{r.montant_rembourse>0&&<span className="note">versé {fmt(r.montant_rembourse)}</span>}</div>
           </div>
+          {peutPayer&&ouvert===r.id&&(
+            <div style={{padding:'12px 14px',borderBottom:'1px solid var(--line2)',background:'var(--line2)'}}>
+              <div className="form-row">
+                <div className="field" style={{margin:0}}><label htmlFor={`pay-m-${r.id}`}>Montant (F)</label><input id={`pay-m-${r.id}`} type="number" min="1" inputMode="numeric" value={montant} onChange={e=>setMontant(e.target.value)} placeholder={`max ${fmt(r.reste_a_payer)}`}/></div>
+                <div className="field" style={{margin:0}}><label htmlFor={`pay-n-${r.id}`}>Note (facultatif)</label><input id={`pay-n-${r.id}`} value={note} onChange={e=>setNote(e.target.value)} placeholder="ex. AG de janvier"/></div>
+              </div>
+              <div className="form-row" style={{marginTop:10}}>
+                <button className="btn btn-primary" disabled={enCours} onClick={()=>enregistrer(r,1)}><Icon n="check" size="sm"/>{enCours?'Enregistrement…':'Enregistrer le paiement'}</button>
+                <button className="btn btn-secondary" disabled={enCours||!(r.montant_rembourse>0)} onClick={()=>enregistrer(r,-1)} title="Retire ce montant de ce qui a été versé">Corriger (retirer)</button>
+              </div>
+              {msg&&<div style={{marginTop:10}}><Alert type={msg.type}>{msg.t}</Alert></div>}
+              {r.notes&&<div style={{marginTop:10,fontSize:12.5,color:'var(--muted)',whiteSpace:'pre-line'}}>{r.notes}</div>}
+            </div>)}
+          </React.Fragment>
         ))}
       </div>
     </div>
@@ -2490,7 +2526,7 @@ function App(){
           {activeTab==='cloture'&&<TabCloture data={data} onDone={()=>{ANNEE_VUE=null;setActiveTab('dashboard');loadData(auth);}}/>}
           {activeTab==='detail'&&!enArchive()&&<TabDetailAG data={data} onSaved={()=>loadData(auth,{silent:true})}/>}
           {activeTab==='synthese'&&<TabSynthese data={data}/>}
-          {activeTab==='reports'&&<TabReports data={data}/>}
+          {activeTab==='reports'&&<TabReports data={data} role={role} onSaved={()=>loadData(auth,{silent:true})}/>}
           {activeTab==='reception'&&<TabReception data={data}/>}
           {activeTab==='communique'&&!enArchive()&&<TabCommunique data={data} onSaved={()=>loadData(auth,{silent:true})}/>}
           {activeTab==='assistant'&&<TabAssistant data={data}/>}
