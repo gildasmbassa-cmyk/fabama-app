@@ -1118,6 +1118,20 @@ function TabDashboard({data,setActiveTab}){
 }
 
 // ─── MEMBRES ──────────────────────────────────────────────────────────────────
+// Situation d'un membre pour la liste (bureau) : même calcul que le PDF « Situation du membre »
+// (prêts : capital restant + pénalités ; impayés des années précédentes). null = chiffres non chargés.
+const situationListe=(data,m)=>{
+  const ch=data&&data._charge;
+  if(ch&&(!ch.prets||!ch.reports))return null;
+  const sit=situationMembre(donneesMembre(data,m)),du=sit.pretsDu+sit.impayes;
+  if(!Number.isFinite(du))return null;
+  return {...sit,du,urgent:sit.impayes>0||sit.prets.some(p=>p.statut==='retard'&&p.total_du>0)};
+};
+function BadgeSituation({s}){
+  if(!s)return <Chip tone="neutral">Situation ?</Chip>;
+  if(s.du<=0)return <Chip tone="ok" icon="check">À jour</Chip>;
+  return <Chip tone={s.urgent?'danger':'warn'}>Doit {fmt(s.du)} F</Chip>;
+}
 function TabMembres({data,role}){
   const [maj,setMaj]=useState({}); // corrections de contact faites ici par le SG
   const membres=(data.membres||[]).map(m=>maj[m.id]?{...m,...maj[m.id]}:m);
@@ -1135,6 +1149,7 @@ function TabMembres({data,role}){
     catch(ex){setEditMsg({t:'warn',m:'Enregistrement impossible : '+(ex.message||'réessayez.')});}
     setEditBusy(false);
   };
+  const [fiche,setFiche]=useState(null);
   const [search,setSearch]=useState('');
   const filtres=membres.filter(m=>sansAccent(m.nom).includes(sansAccent(search)));
   const [xlEnCours,lancerXL]=useExportExcel();
@@ -1160,36 +1175,99 @@ function TabMembres({data,role}){
         ?<Empty icon="users" title="Aucun membre" text={search?'Aucun nom ne correspond à la recherche.':'La liste s’affiche une fois connecté.'}/>
         :<div className="list">
           {filtres.map(m=>(
-            <div className="row" key={m.id||m.nom}>
+            <div className="row" key={m.id||m.nom} role="button" tabIndex={0} aria-label={`Ouvrir la fiche de ${m.nom}`}
+              onClick={()=>setFiche(m.id)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setFiche(m.id);}}}>
               <PhotoAvatar m={m}/>
               <div className="row-main">
                 <div className="row-title">{m.nom}</div>
                 <div className="row-sub">
                   <Chip tone={m.statut==='actif'?'ok':m.statut==='debiteur'?'danger':'neutral'}>{m.statut==='actif'?'Actif':m.statut==='inactif'?'Inactif':(m.statut||'Statut ?')}</Chip>
-                  {m.telephone||m.telephone2?[m.telephone,m.telephone2].filter(Boolean).map(t=><a key={t} className="tel-lien" href={`tel:${t}`}>{afficheTel(t)}</a>):<span className="tel-vide">Contact non renseigné</span>}
-                  {sg&&edit!==m.id&&<button className="tel-edit" onClick={()=>ouvrir(m)} aria-label={`Modifier le contact de ${m.nom}`}>Modifier</button>}
+                  {m.telephone||m.telephone2?[m.telephone,m.telephone2].filter(Boolean).map(t=><a key={t} className="tel-lien" href={`tel:${t}`} onClick={e=>e.stopPropagation()}>{afficheTel(t)}</a>):<span className="tel-vide">Contact non renseigné</span>}
                 </div>
                 <div className="row-sub">
                   {m.code_membre&&<span className="mono">{m.code_membre}</span>}
                   {BUREAU.includes(m.role)?<Chip tone="warn">{m.role}</Chip>:<span>{m.role||'Membre'}</span>}
                 </div>
-                {sg&&edit===m.id&&<div className="tel-form">
-                  <input type="tel" inputMode="tel" autoComplete="off" placeholder="+237 6XX XX XX XX" value={saisie} onChange={e=>setSaisie(e.target.value)} aria-label={`Contact de ${m.nom}`}/>
-                  <input type="tel" inputMode="tel" autoComplete="off" placeholder="2e numéro (facultatif)" value={saisie2} onChange={e=>setSaisie2(e.target.value)} aria-label={`Deuxième numéro de ${m.nom}`}/>
-                  {editMsg&&editMsg.fin
-                    ?<button className="btn btn-secondary btn-sm" onClick={()=>setEdit(null)}>OK</button>
-                    :<><button className="btn btn-primary btn-sm" disabled={editBusy} onClick={()=>enregistrer(m)}>{editBusy?'…':'Enregistrer'}</button>
-                      <button className="btn btn-secondary btn-sm" disabled={editBusy} onClick={()=>setEdit(null)}>Annuler</button></>}
-                  {editMsg&&<div className="tel-msg">{editMsg.m}</div>}
-                </div>}
               </div>
-              <button className="icon-btn" onClick={()=>pdfUn(m)} disabled={pdfEnCours} title={`Situation ${ANNEE} en PDF`} aria-label={`Télécharger la situation de ${m.nom} en PDF`}><Icon n="download" size="sm"/></button>
-              {m.telephone&&<a className="icon-btn" href={`tel:${m.telephone}`} aria-label={`Appeler ${m.nom}`}><Icon n="phone" size="sm"/></a>}
+              <div className="row-right"><BadgeSituation s={situationListe(data,m)}/></div>
             </div>
           ))}
         </div>}
+      {fiche!=null&&(()=>{const m=membres.find(x=>x.id===fiche);return m?<FicheMembre m={m} data={data} sg={sg} BUREAU={BUREAU}
+        onClose={()=>{setFiche(null);setEdit(null);}} pdf={()=>pdfUn(m)} pdfEnCours={pdfEnCours}
+        edition={{actif:edit===m.id,ouvrir:()=>ouvrir(m),fermer:()=>setEdit(null),saisie,setSaisie,saisie2,setSaisie2,editMsg,editBusy,enregistrer:()=>enregistrer(m)}}/>:null;})()}
     </div>
   );
+}
+
+// Fiche d'un membre (bureau) : situation détaillée, contact, téléchargement PDF, correction du contact (SG).
+function FicheMembre({m,data,sg,BUREAU,onClose,pdf,pdfEnCours,edition:e}){
+  const s=situationListe(data,m);
+  useEffect(()=>{const k=ev=>{if(ev.key==='Escape')onClose();};window.addEventListener('keydown',k);return()=>window.removeEventListener('keydown',k);},[]);
+  const pretsDus=s?s.prets.filter(p=>p.total_du>0):[];
+  const reports=s?(donneesMembre(data,m).reports||[]).filter(r=>(r.reste_a_payer||0)>0):[];
+  const libStatut=m.statut==='actif'?'Actif':m.statut==='inactif'?'Inactif':(m.statut||'Statut ?');
+  return(<>
+    <div className="sheet-overlay" onClick={onClose}/>
+    <div className="sheet fiche-membre" role="dialog" aria-modal="true" aria-label={`Fiche de ${m.nom}`}>
+      <div className="sheet-grab"/>
+      <div className="fm-tete">
+        <PhotoAvatar m={m} size={56}/>
+        <div className="fm-id">
+          <div className="fm-nom">{m.nom}</div>
+          <div className="row-sub">
+            {m.code_membre&&<span className="mono">{m.code_membre}</span>}
+            {BUREAU.includes(m.role)?<Chip tone="warn">{m.role}</Chip>:<span>{m.role||'Membre'}</span>}
+            <Chip tone={m.statut==='actif'?'ok':m.statut==='debiteur'?'danger':'neutral'}>{libStatut}</Chip>
+          </div>
+        </div>
+        <button className="fm-fermer" onClick={onClose} aria-label="Fermer la fiche"><Icon n="x" size="sm"/></button>
+      </div>
+
+      <div className="fm-bloc">
+        <div className="fm-titre">Contact</div>
+        <div className="row-sub">
+          {m.telephone||m.telephone2?[m.telephone,m.telephone2].filter(Boolean).map(t=><a key={t} className="tel-lien" href={`tel:${t}`}>{afficheTel(t)}</a>):<span className="tel-vide">Contact non renseigné</span>}
+          {sg&&!e.actif&&<button className="tel-edit" onClick={e.ouvrir} aria-label={`Modifier le contact de ${m.nom}`}>Modifier</button>}
+        </div>
+        {sg&&e.actif&&<div className="tel-form">
+          <input type="tel" inputMode="tel" autoComplete="off" placeholder="+237 6XX XX XX XX" value={e.saisie} onChange={x=>e.setSaisie(x.target.value)} aria-label={`Contact de ${m.nom}`}/>
+          <input type="tel" inputMode="tel" autoComplete="off" placeholder="2e numéro (facultatif)" value={e.saisie2} onChange={x=>e.setSaisie2(x.target.value)} aria-label={`Deuxième numéro de ${m.nom}`}/>
+          {e.editMsg&&e.editMsg.fin
+            ?<button className="btn btn-secondary btn-sm" onClick={e.fermer}>OK</button>
+            :<><button className="btn btn-primary btn-sm" disabled={e.editBusy} onClick={e.enregistrer}>{e.editBusy?'…':'Enregistrer'}</button>
+              <button className="btn btn-secondary btn-sm" disabled={e.editBusy} onClick={e.fermer}>Annuler</button></>}
+          {e.editMsg&&<div className="tel-msg">{e.editMsg.m}</div>}
+        </div>}
+      </div>
+
+      <div className="fm-bloc">
+        <div className="fm-titre">Situation {ANNEE}</div>
+        {!s?<div className="fm-note">Chiffres des prêts ou des impayés non chargés. Rechargez la page pour voir la situation.</div>:<>
+          <div className={`fm-total ${s.du<=0?'ok':s.urgent?'danger':'warn'}`}>
+            <span>{s.du<=0?'À jour':'Reste à régler à FABAMA'}</span>
+            <b>{fmt(s.du)} F</b>
+          </div>
+          {pretsDus.map(p=>(
+            <div className="fm-ligne" key={'p'+p.id}>
+              <span>Prêt {p.type_credit?String(p.type_credit).toLowerCase()+' ':''}octroyé en {String(MOIS[p.mois_emprunt]||'?').toLowerCase()}<small>{p.statut==='retard'?`En retard${p.penalite?` · pénalité ${fmt(p.penalite)} F`:''}`:`En cours · échéance ${echeancePret(p).toLocaleDateString('fr-FR')}`} · reste {fmt(p.solde)} F</small></span>
+              <b className={p.statut==='retard'?'neg':''}>{fmt(p.total_du)} F</b>
+            </div>
+          ))}
+          {reports.map(r=>(
+            <div className="fm-ligne" key={'r'+r.id}>
+              <span>Impayé {r.annee_source} · {r.type_report}<small>dû {fmt(r.montant_du)} F{r.montant_rembourse>0?` · versé ${fmt(r.montant_rembourse)} F`:''}</small></span>
+              <b className="neg">{fmt(r.reste_a_payer)} F</b>
+            </div>
+          ))}
+          <div className="fm-ligne fm-discret"><span>Total versé en {ANNEE}</span><b>{fmt(s.verse)} F</b></div>
+          {s.tontineRecue>0&&<div className="fm-ligne fm-discret"><span>Tontine reçue</span><b>{fmt(s.tontineRecue)} F</b></div>}
+        </>}
+      </div>
+
+      <button className="btn btn-primary btn-block" onClick={pdf} disabled={pdfEnCours}><Icon n="download" size="sm"/>{pdfEnCours?'Génération…':`Situation ${ANNEE} en PDF`}</button>
+    </div>
+  </>);
 }
 
 // ─── TONTINE ──────────────────────────────────────────────────────────────────
@@ -2562,7 +2640,7 @@ function App(){
       // get role
       const bureau=await supaFetch(`/rest/v1/bureau?select=role&id=eq.${_userId}`).catch(()=>[]);
       setRole(bureau?.[0]?.role||'membre');
-      const fresh={membres:m||[],reunions:r||[],tontine:t||[],prets:p||[],cotisations:cotsNorm,reports:rep||[],calendrier:cal||[],synthese:[],_maj:new Date().toISOString()};
+      const fresh={membres:m||[],reunions:r||[],tontine:t||[],prets:p||[],cotisations:cotsNorm,reports:rep||[],calendrier:cal||[],synthese:[],_maj:new Date().toISOString(),_charge:{prets:Array.isArray(p),reports:Array.isArray(rep)}};
       // Repli hors ligne : dernier chargement réussi, gardé sur l'appareil du membre connecté (effacé à la déconnexion)
       const ok=[m,r,t,p,cots,cal].every(x=>Array.isArray(x));
       if(ok){try{localStorage.setItem(cacheKey(),JSON.stringify(fresh))}catch(e){}majDatesAG(fresh.reunions);setData(fresh);setPerime(null);}

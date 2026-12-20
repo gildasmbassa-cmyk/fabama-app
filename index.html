@@ -812,6 +812,27 @@ button.row{cursor:pointer}button.row:active{background:var(--line2)}
 }
 
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* ── Fiche membre (liste Membres) ── */
+.fiche-membre{max-height:calc(100dvh - 150px);overflow-y:auto}
+@media(min-width:900px){.fiche-membre{bottom:24px;left:50%;right:auto;width:520px;transform:translateX(-50%);border-radius:22px;animation:v2fade .2s ease}}
+.fm-tete{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.fm-id{flex:1;min-width:0}
+.fm-nom{font-size:17px;font-weight:700;color:var(--ink)}
+.fm-fermer{width:36px;height:36px;border-radius:50%;border:none;background:var(--line2);color:var(--ink2);display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0}
+.fm-bloc{border-top:1px solid var(--line2);padding:12px 0}
+.fm-titre{font-size:12px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:var(--ink2);margin-bottom:8px}
+.fm-total{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 12px;border-radius:12px;font-weight:600;margin-bottom:6px}
+.fm-total b{font-size:17px;font-variant-numeric:tabular-nums}
+.fm-total.ok{background:var(--brand-soft);color:var(--brand)}
+.fm-total.warn{background:var(--gold-soft);color:var(--gold-ink)}
+.fm-total.danger{background:var(--danger-soft);color:var(--danger)}
+.fm-ligne{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:7px 2px;font-size:14px;color:var(--ink)}
+.fm-ligne small{display:block;font-size:12px;color:var(--ink2);margin-top:2px}
+.fm-ligne b{font-variant-numeric:tabular-nums;white-space:nowrap}
+.fm-ligne b.neg{color:var(--danger)}
+.fm-discret{color:var(--ink2);font-size:13px}
+.fm-note{font-size:13px;color:var(--ink2)}
+.fiche-membre .btn-block{margin-top:6px}
 </style>
 </head>
 <body>
