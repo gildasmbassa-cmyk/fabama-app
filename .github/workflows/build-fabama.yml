@@ -58,7 +58,7 @@ jobs:
           const html = fs.readFileSync('index.html', 'utf8');
           const checks = [
             ['PDF generated as Blob', bundle.includes('doc.output("blob")') || bundle.includes("doc.output('blob')")],
-            ['PDF download action', bundle.includes('Télécharger PDF')],
+            ['PDF download action', bundle.includes('a.download')],
             ['Reusable PDF preview component', bundle.includes('ApercuPDF')],
             ['Responsive PDF preview styles', html.includes('pdf-apercu-view')],
           ];
