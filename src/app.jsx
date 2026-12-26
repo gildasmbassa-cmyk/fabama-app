@@ -1431,7 +1431,7 @@ function TabDetailAG({data,onSaved}){
   const [rows,setRows]=useState(MEMBRES_LISTE.map(emptyRow));
   const updateRow=(i,field,val)=>{const r=[...rows];r[i]={...r[i],[field]:Number(val)||0};setRows(r);};
   const totalRow=(r)=>(r.epargne||0)+(r.loto||0)+(r.tontine_versee||0)+(r.remboursement||0)+(r.interets||0)+(r.frais_collation||0);
-  const sortiesRow=(r)=>(r.emprunt||0)+(r.aide||0);
+  const sortiesRow=(r)=>(r.emprunt||0)+(r.aide||0)+(r.frais_collation||0);
   const totalEntrees=rows.reduce((s,r)=>s+totalRow(r),0);
   const totalSorties=rows.reduce((s,r)=>s+sortiesRow(r),0);
 
