@@ -5,13 +5,32 @@ const SUPA_URL='https://qygjxmgfmfnquxvszzqy.supabase.co';
 const SUPA_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF5Z2p4bWdmbWZucXV4dnN6enF5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU2NjIwMjIsImV4cCI6MjEwMTIzODAyMn0.BKg5Ty-SfAeNw5LJDsNeXdeB7B_rWXmRl6l7ksH28Ow';
 
 let _token=null,_refresh=null,_exp=0,_userId=null,_userEmail=null;
+// La session survit à un rechargement du même onglet, sans être conservée
+// durablement dans localStorage. Le profil sera toujours revalidé par statut_compte().
+const SESSION_KEY='fabama_auth_session';
+try{
+  const saved=JSON.parse(sessionStorage.getItem(SESSION_KEY)||'null');
+  if(saved&&typeof saved.access_token==='string'&&typeof saved.refresh_token==='string'&&saved.user?.id){
+    _token=saved.access_token;_refresh=saved.refresh_token;_exp=Number(saved.exp)||0;
+    _userId=saved.user.id;_userEmail=saved.user.email||null;
+  }
+}catch(e){}
+function sauvegarderSession(){
+  try{
+    if(!_token||!_refresh||!_userId){sessionStorage.removeItem(SESSION_KEY);return;}
+    sessionStorage.setItem(SESSION_KEY,JSON.stringify({
+      access_token:_token,refresh_token:_refresh,exp:_exp,
+      user:{id:_userId,email:_userEmail}
+    }));
+  }catch(e){console.warn('Stockage temporaire de session indisponible.');}
+}
 const MSG_SESSION='Session expirée : déconnectez-vous puis reconnectez-vous.';
 // Renouvelle le jeton de connexion (valable ~1 h) avec le refresh_token, une seule fois à la fois.
 let _renouv=null;
 function renouvelerSession(){
   if(!_refresh)return Promise.resolve(false);
   if(!_renouv)_renouv=fetch(SUPA_URL+'/auth/v1/token?grant_type=refresh_token',{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPA_KEY},body:JSON.stringify({refresh_token:_refresh})})
-    .then(r=>r.ok?r.json():null).then(d=>{if(d&&d.access_token){_token=d.access_token;_refresh=d.refresh_token||_refresh;_exp=Date.now()+(d.expires_in||3600)*1000;return true;}return false;})
+    .then(r=>r.ok?r.json():null).then(d=>{if(d&&d.access_token){_token=d.access_token;_refresh=d.refresh_token||_refresh;_exp=Date.now()+(d.expires_in||3600)*1000;sauvegarderSession();return true;}return false;})
     .catch(()=>false).finally(()=>{_renouv=null;});
   return _renouv;
 }
@@ -61,11 +80,30 @@ const supa={
   auth:{
     signInWithPassword:async({email,password})=>{
       const d=await supaFetch('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email,password}),headers:{'Content-Type':'application/json','apikey':SUPA_KEY}});
-      _token=d.access_token;_refresh=d.refresh_token||null;_exp=Date.now()+(d.expires_in||3600)*1000;_userId=d.user?.id;_userEmail=d.user?.email;
+      _token=d.access_token;_refresh=d.refresh_token||null;_exp=Date.now()+(d.expires_in||3600)*1000;_userId=d.user?.id;_userEmail=d.user?.email;sauvegarderSession();
       return {data:{user:d.user},error:null};
     },
-    signOut:()=>{_token=null;_refresh=null;_exp=0;_userId=null;_userEmail=null;return Promise.resolve()},
-    getUser:()=>Promise.resolve({data:{user:_userId?{id:_userId,email:_userEmail}:null}}),
+    signInMemberWithName:async({nom,password})=>{
+      const r=await fetch(SUPA_URL+'/functions/v1/fabama-member-login',{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPA_KEY},body:JSON.stringify({nom,password})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok){const ex=new Error(d?.error||'Identifiants incorrects.');ex.status=r.status;throw ex;}
+      if(!d.access_token||!d.user)throw new Error('Identifiants incorrects.');
+      _token=d.access_token;_refresh=d.refresh_token||null;_exp=Date.now()+(d.expires_in||3600)*1000;_userId=d.user?.id;_userEmail=d.user?.email;sauvegarderSession();
+      return {data:{user:d.user},error:null};
+    },
+    signOut:()=>{_token=null;_refresh=null;_exp=0;_userId=null;_userEmail=null;try{sessionStorage.removeItem(SESSION_KEY)}catch(e){}return Promise.resolve()},
+    getUser:async()=>{
+      if(!_token)return {data:{user:null},error:null};
+      try{
+        const user=await supaFetch('/auth/v1/user');
+        if(!user?.id){await supa.auth.signOut();return {data:{user:null},error:null};}
+        _userId=user.id;_userEmail=user.email||_userEmail;sauvegarderSession();
+        return {data:{user},error:null};
+      }catch(error){
+        if(error?.message===MSG_SESSION){await supa.auth.signOut();return {data:{user:null},error:null};}
+        throw error;
+      }
+    },
   }
 };
 
@@ -704,7 +742,7 @@ function BandeauArchive({onRetour}){
 function Login({onLogin,message}){
   const [espace,setEspace]=useState(null);   // choix sur l'écran d'accueil
   const [etape,setEtape]=useState('choix');  // 'choix' | 'membre' | 'bureau' | 'nouveau' (1re connexion)
-  const [code,setCode]=useState('');
+  const [nom,setNom]=useState('');
   const [noms,setNoms]=useState(null);
   const [profilTmp,setProfilTmp]=useState(null);
   const [n1,setN1]=useState(''),[n2,setN2]=useState('');
@@ -717,7 +755,7 @@ function Login({onLogin,message}){
   const firstRef=useRef(null);
   useEffect(()=>{setErr(message||'')},[message]);
   useEffect(()=>{if(etape!=='choix'&&firstRef.current)firstRef.current.focus()},[etape,noms]);
-  const chargerNoms=()=>{setNoms(null);supaFetch('/rest/v1/rpc/membres_connexion',{method:'POST',body:'{}'})
+  const chargerNoms=()=>{setNoms(null);supaFetch('/rest/v1/membres?select=nom&order=nom.asc')
     .then(d=>setNoms(Array.isArray(d)?d:[])).catch(()=>{setNoms([]);setErr('Liste des membres indisponible. Vérifiez votre accès internet puis réessayez.');});};
   useEffect(()=>{if(etape==='membre'&&!noms)chargerNoms();},[etape]);
 
@@ -731,20 +769,20 @@ function Login({onLogin,message}){
     setErr('');
     let email;
     if(etape==='membre'){
-      const c=normCode(code);
-      if(!c){setErr('Sélectionnez votre nom dans la liste.');return;}
-      if(!/^FBM\d{3}$/.test(c)||!pass){setErr(MSG_IDENTIFIANTS);return;}
-      email=c.toLowerCase()+'@membres.fabama.cm';
+      if(!String(nom||'').trim()||!pass){setErr(MSG_IDENTIFIANTS);return;}
     }else{
       const r=BUREAU_ROLES.find(x=>x.role===role);
       if(!r||!pass){setErr(r?MSG_IDENTIFIANTS:'Sélectionnez votre rôle.');return;}
       email=r.email;
     }
     setLoading(true);
-    try{await supa.auth.signInWithPassword({email,password:pass});}
+    try{
+      if(etape==='membre')await supa.auth.signInMemberWithName({nom,password:pass});
+      else await supa.auth.signInWithPassword({email,password:pass});
+    }
     catch(ex){
       const reseau=ex instanceof TypeError||/fetch|network/i.test(ex.message||'');
-      return echec(reseau?'Connexion impossible. Vérifiez votre accès internet puis réessayez.':MSG_IDENTIFIANTS);
+      return echec(reseau?'Connexion impossible. Vérifiez votre accès internet puis réessayez.':(ex?.status===429?(ex.message||'Trop de tentatives. Réessayez dans 15 minutes.'):MSG_IDENTIFIANTS));
     }
     let p=null;try{p=await statutCompte();}catch(ex){}
     if(etape==='membre'){
@@ -857,9 +895,9 @@ function Login({onLogin,message}){
                 <label htmlFor="lg-code">Nom du membre</label>
                 <div className="lg-input">
                   <Icon n="user" size="sm"/>
-                  <select id="lg-code" ref={firstRef} value={code} onChange={e=>setCode(e.target.value)} disabled={!noms} autoComplete="username">
+                  <select id="lg-code" ref={firstRef} value={nom} onChange={e=>setNom(e.target.value)} disabled={!noms} autoComplete="username">
                     <option value="">{noms?'Sélectionnez votre nom':'Chargement de la liste…'}</option>
-                    {(noms||[]).map(m=><option key={m.code} value={m.code}>{m.nom}</option>)}
+                    {(noms||[]).map((m,i)=><option key={m.nom+'-'+i} value={m.nom}>{m.nom}</option>)}
                   </select>
                 </div>
                 {noms&&noms.length===0&&<button type="button" className="lg-back" style={{margin:'6px 0 0'}} onClick={()=>{setErr('');chargerNoms();}}>Recharger la liste</button>}
@@ -2512,11 +2550,50 @@ function App(){
     return()=>{window.removeEventListener('online',on);window.removeEventListener('offline',off)};
   },[]);
 
+  // Restauration de session : déterminer le profil depuis la base AVANT
+  // de charger un espace. Un membre ne doit jamais être aiguillé vers le Bureau
+  // au simple motif que le profil React n'a pas encore été restauré.
   useEffect(()=>{
-    supa.auth.getUser().then(({data:d})=>{
-      if(d?.user){setAuth(d.user);loadData(d.user);}
-      else setLoading(false);
-    });
+    let actif=true;
+    const restaurer=async()=>{
+      try{
+        const {data:d,error}=await supa.auth.getUser();
+        if(error)throw error;
+        if(!actif)return;
+        if(!d?.user){setLoading(false);return;}
+
+        const p=await statutCompte();
+        if(!actif)return;
+
+        if(p?.type==='membre'&&p.statut==='actif'&&!p.mdp_provisoire){
+          setAuth(d.user);setProfil(p);
+          await loadMembre();
+          return;
+        }
+        if(p?.type==='bureau'&&BUREAU_ROLES.some(x=>x.role===p.role)){
+          setAuth(d.user);setProfil(p);
+          await loadData(d.user);
+          return;
+        }
+
+        // Compte inactif, profil inconnu ou mot de passe provisoire :
+        // ne pas ouvrir un espace par défaut. Le parcours de connexion
+        // reprendra les contrôles et, si nécessaire, le changement de mot de passe.
+        await supa.auth.signOut();
+        if(!actif)return;
+        setAuth(null);setProfil(null);setMembre(null);setRole(null);
+        setLoginMsg(p?.type==='membre'&&p.statut!=='actif'?MSG_INACTIF:'Veuillez vous reconnecter pour vérifier votre compte.');
+        setLoading(false);
+      }catch(ex){
+        if(!actif)return;
+        console.error('Restauration de session FABAMA impossible:',ex);
+        setAuth(null);setProfil(null);setMembre(null);setRole(null);
+        setLoginMsg('Vérification de session impossible. Vérifiez votre connexion puis reconnectez-vous.');
+        setLoading(false);
+      }
+    };
+    restaurer();
+    return()=>{actif=false;};
   },[]);
 
   const loadData=async(user,{silent=false}={})=>{

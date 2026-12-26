@@ -50,7 +50,12 @@ jobs:
           grep -q "payer_report" app.js
           grep -q "annuler_paiement_report" app.js
           grep -q "paiementsReports" app.js
-          grep -q "membres_connexion" app.js
+          grep -q "fabama-member-login" app.js
+          grep -q "/rest/v1/membres?select=nom" app.js
+          if grep -q "membres_connexion" app.js; then
+            echo "Legacy member lookup RPC is still referenced by the frontend bundle"
+            exit 1
+          fi
           if grep -q "Code membre" app.js; then
             echo "Stale member-code login UI detected in generated bundle"
             exit 1

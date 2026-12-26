@@ -1,0 +1,4 @@
+project_id = "qygjxmgfmfnquxvszzqy"
+
+[functions.fabama-member-login]
+verify_jwt = false
