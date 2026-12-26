@@ -64,6 +64,13 @@ const supa={
       _token=d.access_token;_refresh=d.refresh_token||null;_exp=Date.now()+(d.expires_in||3600)*1000;_userId=d.user?.id;_userEmail=d.user?.email;
       return {data:{user:d.user},error:null};
     },
+    signInMemberWithName:async({nom,password})=>{
+      const r=await fetch(SUPA_URL+'/functions/v1/fabama-member-login',{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPA_KEY},body:JSON.stringify({nom,password})});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok||!d.access_token||!d.user)throw new Error('Identifiants incorrects.');
+      _token=d.access_token;_refresh=d.refresh_token||null;_exp=Date.now()+(d.expires_in||3600)*1000;_userId=d.user?.id;_userEmail=d.user?.email;
+      return {data:{user:d.user},error:null};
+    },
     signOut:()=>{_token=null;_refresh=null;_exp=0;_userId=null;_userEmail=null;return Promise.resolve()},
     getUser:()=>Promise.resolve({data:{user:_userId?{id:_userId,email:_userEmail}:null}}),
   }
@@ -704,7 +711,7 @@ function BandeauArchive({onRetour}){
 function Login({onLogin,message}){
   const [espace,setEspace]=useState(null);   // choix sur l'écran d'accueil
   const [etape,setEtape]=useState('choix');  // 'choix' | 'membre' | 'bureau' | 'nouveau' (1re connexion)
-  const [code,setCode]=useState('');
+  const [nom,setNom]=useState('');
   const [noms,setNoms]=useState(null);
   const [profilTmp,setProfilTmp]=useState(null);
   const [n1,setN1]=useState(''),[n2,setN2]=useState('');
@@ -741,7 +748,10 @@ function Login({onLogin,message}){
       email=r.email;
     }
     setLoading(true);
-    try{await supa.auth.signInWithPassword({email,password:pass});}
+    try{
+      if(etape==='membre')await supa.auth.signInMemberWithName({nom,password:pass});
+      else await supa.auth.signInWithPassword({email,password:pass});
+    }
     catch(ex){
       const reseau=ex instanceof TypeError||/fetch|network/i.test(ex.message||'');
       return echec(reseau?'Connexion impossible. Vérifiez votre accès internet puis réessayez.':MSG_IDENTIFIANTS);
@@ -857,9 +867,9 @@ function Login({onLogin,message}){
                 <label htmlFor="lg-code">Nom du membre</label>
                 <div className="lg-input">
                   <Icon n="user" size="sm"/>
-                  <select id="lg-code" ref={firstRef} value={code} onChange={e=>setCode(e.target.value)} disabled={!noms} autoComplete="username">
+                  <select id="lg-code" ref={firstRef} value={nom} onChange={e=>setNom(e.target.value)} disabled={!noms} autoComplete="username">
                     <option value="">{noms?'Sélectionnez votre nom':'Chargement de la liste…'}</option>
-                    {(noms||[]).map(m=><option key={m.code} value={m.code}>{m.nom}</option>)}
+                    {(noms||[]).map((m,i)=><option key={m.nom+'-'+i} value={m.nom}>{m.nom}</option>)}
                   </select>
                 </div>
                 {noms&&noms.length===0&&<button type="button" className="lg-back" style={{margin:'6px 0 0'}} onClick={()=>{setErr('');chargerNoms();}}>Recharger la liste</button>}
