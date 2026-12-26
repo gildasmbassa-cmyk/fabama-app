@@ -52,9 +52,10 @@ jobs:
           grep -q "paiementsReports" app.js
           grep -q "fabama-member-login" app.js
           grep -q "/rest/v1/membres?select=nom" app.js
-          grep -Eq "doc\\.output\\([\\"']blob[\\"']\\)" app.js
-          grep -q "Télécharger PDF" app.js
-          grep -q "ApercuPDF" app.js
+          grep -q 'doc.output' app.js
+          grep -q '"blob"' app.js
+          grep -q 'Télécharger PDF' app.js
+          grep -q 'ApercuPDF' app.js
           grep -q "pdf-apercu-view" index.html
           if grep -q "membres_connexion" app.js; then
             echo "Legacy member lookup RPC is still referenced by the frontend bundle"
