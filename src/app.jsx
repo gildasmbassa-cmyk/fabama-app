@@ -1744,7 +1744,7 @@ function TabReception({data={}}){
 }
 
 // ─── COMMUNIQUÉ ───────────────────────────────────────────────────────────────
-function TabCommunique({data={},onSaved}){
+function TabCommunique({data={},role,onSaved}){
   const {reunions=[]}=data;
   const moisInit=Math.min(prochaineAG(reunions),12);
   const dateDB=(m)=>{const r=reunions.find(x=>x.mois===m);return r&&r.date_reunion?String(r.date_reunion).slice(0,10):'';};
@@ -1762,15 +1762,23 @@ function TabCommunique({data={},onSaved}){
 
   // Enregistre la date de l'AG : une fois passée, tontine du rang + réception passent automatiquement à « Reçu / Tenu »
   const saveDate=async()=>{
-    if(!date){setSaveMsg('');return;}
-    if(date===dateDB(mois)){setSaveMsg('📌 Date de l\'AG déjà enregistrée');return;}
+    const dateChangee=!!date&&date!==dateDB(mois);
+    const lieuChange=role==='Secrétaire général'&&lieu!==lieuDe(data,mois);
+    if(!dateChangee&&!lieuChange){
+      setSaveMsg(date?'📌 Date et lieu déjà enregistrés':'');
+      return;
+    }
     try{
-      await supaFetch(`/rest/v1/reunions?annee=eq.${ANNEE}&mois=eq.${mois}`,{method:'PATCH',body:JSON.stringify({date_reunion:date})});
-      if(lieu&&lieu!==lieuDe(data,mois)){await supaFetch(`/rest/v1/calendrier_reception?annee=eq.${ANNEE}&mois=eq.${mois}`,{method:'PATCH',body:JSON.stringify({lieu})}).catch(()=>{});}
-      setSaveMsg(`✅ Date de l'AG ${MOIS[mois]} enregistrée (${formatDate(date)}). Mise à jour automatique après cette date.`);
-      onSaved&&onSaved();
-    }catch(e){setSaveMsg('⚠️ Date non enregistrée : '+e.message);}
-  };
+      await supaFetch('/rest/v1/rpc/modifier_ag_fabama',{method:'POST',body:JSON.stringify({
+        p_annee:ANNEE,p_mois:mois,p_date_reunion:dateChangee?date:null,
+        p_lieu:lieuChange?lieu:null,p_modifier_lieu:lieuChange
+      })});
+      setSaveMsg(dateChangee
+        ?`✅ Date de l'AG ${MOIS[mois]} enregistrée (${formatDate(date)}).${lieuChange?' Lieu mis à jour.':''} Mise à jour automatique après cette date.`
+        :'✅ Lieu de réception mis à jour.');
+      onSaved&&await onSaved();
+    }catch(e){setSaveMsg('⚠️ Modification non enregistrée : '+(e&&e.message||e));}
+  };;
 
 
   const formatDate=(d)=>{
@@ -2638,7 +2646,7 @@ function App(){
           {activeTab==='synthese'&&<TabSynthese data={data}/>}
           {activeTab==='reports'&&<TabReports data={data} role={role} onSaved={()=>loadData(auth,{silent:true})}/>}
           {activeTab==='reception'&&<TabReception data={data}/>}
-          {activeTab==='communique'&&!enArchive()&&<TabCommunique data={data} onSaved={()=>loadData(auth,{silent:true})}/>}
+          {activeTab==='communique'&&!enArchive()&&<TabCommunique data={data} role={role} onSaved={()=>loadData(auth,{silent:true})}/>}
         </>
       )}
       </main>
