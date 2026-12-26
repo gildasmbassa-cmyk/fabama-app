@@ -1151,7 +1151,7 @@ function TabMembres({data,role}){
   const [pdfEnCours,lancerPDF,pdfApercu,fermerPDF]=useExportPDF();
   const pdfUn=(m)=>lancerPDF(data,[m],nomFichier(m.nom));
   const avecMvt=filtres.filter(m=>aDesMouvements(data,m));
-  const pdfGeneral=()=>lancerPDF(data,[],'Fabama_Situation_Generale_'+ANNEE+'',true);
+  const pdfGeneral=()=>lancerPDF(data,[],'Fabama_Rapport_Annuel_Consolide_'+ANNEE,true);
   const pdfTous=()=>avecMvt.length?lancerPDF(data,avecMvt,'Fabama_Situations_Membres_'+ANNEE+''):window.alert('Aucun membre avec des mouvements en '+ANNEE+' dans cette liste.');
   const BUREAU=['Président','Trésorière','Trésorier','Secrétaire général'];
   return(
@@ -1162,7 +1162,7 @@ function TabMembres({data,role}){
       </div>
       <div className="export-pdf">
         <button className="export-card" onClick={pdfTous} disabled={pdfEnCours||!filtres.length} aria-label="Prévisualiser les situations individuelles en PDF"><Icon n="users"/><span><b>Situations</b><small>{pdfEnCours?'Génération…':`${avecMvt.length} membres avec mouvements · 1 PDF`}</small></span></button>
-        <button className="export-card" onClick={pdfGeneral} disabled={pdfEnCours} aria-label="Prévisualiser l'export général en PDF"><Icon n="chart"/><span><b>Export général</b><small>{pdfEnCours?'Génération…':'Tous les mois · tous les membres'}</small></span></button>
+        <button className="export-card" onClick={pdfGeneral} disabled={pdfEnCours} aria-label="Prévisualiser le rapport annuel consolidé en PDF"><Icon n="chart"/><span><b>Rapport annuel consolidé</b><small>{pdfEnCours?'Génération…':'Synthèse annuelle · 12 AG · prêts en cours'}</small></span></button>
       </div>
       <div className="list-meta">{filtres.length} membre{filtres.length>1?'s':''}{search?` sur ${membres.length}`:''}</div>
       {filtres.length===0
