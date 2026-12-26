@@ -86,7 +86,8 @@ const supa={
     signInMemberWithName:async({nom,password})=>{
       const r=await fetch(SUPA_URL+'/functions/v1/fabama-member-login',{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPA_KEY},body:JSON.stringify({nom,password})});
       const d=await r.json().catch(()=>({}));
-      if(!r.ok||!d.access_token||!d.user)throw new Error('Identifiants incorrects.');
+      if(!r.ok){const ex=new Error(d?.error||'Identifiants incorrects.');ex.status=r.status;throw ex;}
+      if(!d.access_token||!d.user)throw new Error('Identifiants incorrects.');
       _token=d.access_token;_refresh=d.refresh_token||null;_exp=Date.now()+(d.expires_in||3600)*1000;_userId=d.user?.id;_userEmail=d.user?.email;sauvegarderSession();
       return {data:{user:d.user},error:null};
     },
@@ -781,7 +782,7 @@ function Login({onLogin,message}){
     }
     catch(ex){
       const reseau=ex instanceof TypeError||/fetch|network/i.test(ex.message||'');
-      return echec(reseau?'Connexion impossible. Vérifiez votre accès internet puis réessayez.':MSG_IDENTIFIANTS);
+      return echec(reseau?'Connexion impossible. Vérifiez votre accès internet puis réessayez.':(ex?.status===429?(ex.message||'Trop de tentatives. Réessayez dans 15 minutes.'):MSG_IDENTIFIANTS));
     }
     let p=null;try{p=await statutCompte();}catch(ex){}
     if(etape==='membre'){
