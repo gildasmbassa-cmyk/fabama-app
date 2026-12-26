@@ -494,9 +494,13 @@ const feuilleAG=(wb,ctx,data,m)=>{
   th(1,1,'ENTRÉES');th(2,3,'Montant');th(SL[0],SL[1],'SORTIES');th(SA[0],SA[1],'Montant');r++;
   const kolaX=xlCol(2+AG_COLS.findIndex(c=>c[0]==='frais_collation'));
   const entrees=AG_COLS.map(([k,l],j)=>[l,F(`${xlCol(j+2)}${rT}`,sums[k])]);
+  const rembs=(data.remboursementsPrets||[]).filter(x=>Number(x.mois)===Number(m)&&!x.annule_le);
+  const rembsCapital=rembs.reduce((a,x)=>a+Number(x.capital_rembourse||0),0),rembsInterets=rembs.reduce((a,x)=>a+Number(x.interets||0),0);
+  if(rembsCapital>0)entrees.push(['Remboursements de prêts — capital (journal dédié)',rembsCapital]);
+  if(rembsInterets>0)entrees.push(['Intérêts sur prêts — journal dédié',rembsInterets]);
   const recDiv=Number(reu.recettes_diverses)||0;
   if(recDiv>0)entrees.push([reu.libelle_recettes||'Recettes diverses',recDiv]);
-  const totB=totE+recDiv;
+  const totB=totE+rembsCapital+rembsInterets+recDiv;
   const sorties=[['kola',"Kola (collation de l'AG)",F(`${kolaX}${rT}`,sums.frais_collation)]];
   if(t)sorties.push(['tontine',`Tontine versée — ${t.beneficiaire_nom}`,Number(t.pot||120000)]);
   cs.filter(c=>c.emprunt>0).forEach(c=>sorties.push(['credit',`Crédit accordé — ${c.membre_nom}`,Number(c.emprunt)]));
@@ -1366,6 +1370,7 @@ function TabPrets({data,role,onSaved}){
   const totalCapital=liste.reduce((s,p)=>s+(p.statut==='solde'?0:p.solde),0),totalPen=liste.reduce((s,p)=>s+(p.penalite||0),0);
   const vus=liste.filter(p=>filtre==='tous'||(filtre==='actifs'?(p.statut==='retard'||p.statut==='encours'):p.statut===filtre));
   const reportsTotal=(data.reports||[]).reduce((s,r)=>s+(r.reste_a_payer||0),0);
+  const legacyRemboursements=(data.cotisations||[]).reduce((s,c)=>s+Number(c.remboursement||0),0);
   return(
     <div className="tab-content">
       <div className="stats c3">
@@ -1374,6 +1379,7 @@ function TabPrets({data,role,onSaved}){
         <Stat label="Dans les délais" value={nb.encours} tone="brand" icon="clock"/>
       </div>
       {reportsTotal>0&&<Alert type="warn">Impayés 2025 non apurés : <b>{fmt(reportsTotal)} F</b>, suivis dans l’écran Impayés.</Alert>}
+      {legacyRemboursements>0&&<Alert type="warn">Historique antérieur non ventilé : {fmt(legacyRemboursements)} F dans les anciennes saisies AG. Ces montants restent dans les comptes historiques et ne sont affectés à aucun prêt.</Alert>}
       <div className="segmented full" role="tablist" style={{marginBottom:14}}>
         {[['actifs','En cours',nb.retard+nb.encours],nb.encours>0&&nb.retard>0&&['retard','En retard',nb.retard],['solde','Soldés',nb.solde],nb.annule>0&&['annule','Annulés',nb.annule],['tous','Tous',liste.length]].filter(Boolean).map(([k,l,c])=>(
           <button key={k} className={filtre===k?'on':''} onClick={()=>setFiltre(k)} role="tab" aria-selected={filtre===k}>{l}<span className="cnt">{c}</span></button>
@@ -1405,8 +1411,7 @@ function TabPrets({data,role,onSaved}){
             </div>
           )}
           {open&&(()=>{const remb=remboursements.filter(r=>Number(r.pret_id)===Number(p.p.id));
-            const legacy=(data.cotisations||[]).filter(c=>c.membre_nom===p.membre&&(c.remboursement||0)>0).sort((a,b)=>a.mois-b.mois);
-            return <div className="loan-detail">
+                        return <div className="loan-detail">
               <div className="loan-line"><span>Accordé à l’AG du</span><b>{dateJJMM(dateOctroi(p.p))}</b></div>
               <div className="loan-line"><span>Échéance</span><b>{dateJJMM(echeancePret(p.p))}</b></div>
               {p.statut!=='solde'&&<div className="loan-line"><span>Arrêt des pénalités</span><b>{!priseAvantSeptembre(p.p)&&!DATES_AG[12]?'à la cassation de décembre':dateJJMM(new Date(finPenalite(p.p).getTime()-864e5))}</b></div>}
