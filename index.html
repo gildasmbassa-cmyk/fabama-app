@@ -787,6 +787,21 @@ button.row{cursor:pointer}button.row:active{background:var(--line2)}
 .apercu-bar b{flex:1;text-align:center;font-size:14px;min-width:120px}
 .apercu-bar .btn{display:inline-flex;align-items:center;gap:6px;min-height:42px}
 .apercu-page{flex:1;overflow:auto;padding:16px 8px}
+
+/* ── APERÇU PDF A4 (même fichier pour l'aperçu et le téléchargement) ── */
+.pdf-apercu{position:fixed;inset:0;z-index:2100;background:#e9ece6;display:flex;flex-direction:column;min-height:0}
+.pdf-apercu-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;background:#fff;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.pdf-apercu-bar b{flex:1;text-align:center;font-size:14px;min-width:120px}
+.pdf-apercu-bar .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:42px;white-space:nowrap}
+.pdf-apercu-view{flex:1;min-height:0;padding:10px}
+.pdf-apercu-view iframe{display:block;width:100%;height:100%;min-height:240px;border:0;border-radius:8px;background:#fff;box-shadow:0 4px 18px rgba(0,0,0,.12)}
+.pdf-apercu-hint{padding:7px 12px;text-align:center;background:#fff;color:var(--muted);font-size:12px;border-top:1px solid var(--line)}
+@media(max-width:600px){
+  .pdf-apercu-bar{gap:6px;padding:8px}
+  .pdf-apercu-bar b{order:-1;flex-basis:100%;text-align:center}
+  .pdf-apercu-bar .btn{flex:1;font-size:12px;padding:8px}
+  .pdf-apercu-view{padding:4px}
+}
 .pdoc{background:#fff;max-width:800px;margin:0 auto;padding:28px 26px;color:#1a2e1a;font-size:12.5px;box-shadow:0 6px 24px rgba(0,0,0,.12);font-family:Arial,sans-serif}
 .pdoc-head{display:flex;align-items:center;gap:14px;border-bottom:3px solid #1f5a2e;padding-bottom:12px;margin-bottom:14px}
 .pdoc-head img{width:64px;height:64px;border-radius:50%;flex-shrink:0}
