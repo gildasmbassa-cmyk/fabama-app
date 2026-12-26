@@ -2512,11 +2512,50 @@ function App(){
     return()=>{window.removeEventListener('online',on);window.removeEventListener('offline',off)};
   },[]);
 
+  // Restauration de session : déterminer le profil depuis la base AVANT
+  // de charger un espace. Un membre ne doit jamais être aiguillé vers le Bureau
+  // au simple motif que le profil React n'a pas encore été restauré.
   useEffect(()=>{
-    supa.auth.getUser().then(({data:d})=>{
-      if(d?.user){setAuth(d.user);loadData(d.user);}
-      else setLoading(false);
-    });
+    let actif=true;
+    const restaurer=async()=>{
+      try{
+        const {data:d,error}=await supa.auth.getUser();
+        if(error)throw error;
+        if(!actif)return;
+        if(!d?.user){setLoading(false);return;}
+
+        const p=await statutCompte();
+        if(!actif)return;
+
+        if(p?.type==='membre'&&p.statut==='actif'&&!p.mdp_provisoire){
+          setAuth(d.user);setProfil(p);
+          await loadMembre();
+          return;
+        }
+        if(p?.type==='bureau'&&BUREAU_ROLES.some(x=>x.role===p.role)){
+          setAuth(d.user);setProfil(p);
+          await loadData(d.user);
+          return;
+        }
+
+        // Compte inactif, profil inconnu ou mot de passe provisoire :
+        // ne pas ouvrir un espace par défaut. Le parcours de connexion
+        // reprendra les contrôles et, si nécessaire, le changement de mot de passe.
+        await supa.auth.signOut();
+        if(!actif)return;
+        setAuth(null);setProfil(null);setMembre(null);setRole(null);
+        setLoginMsg(p?.type==='membre'&&p.statut!=='actif'?MSG_INACTIF:'Veuillez vous reconnecter pour vérifier votre compte.');
+        setLoading(false);
+      }catch(ex){
+        if(!actif)return;
+        console.error('Restauration de session FABAMA impossible:',ex);
+        setAuth(null);setProfil(null);setMembre(null);setRole(null);
+        setLoginMsg('Vérification de session impossible. Vérifiez votre connexion puis reconnectez-vous.');
+        setLoading(false);
+      }
+    };
+    restaurer();
+    return()=>{actif=false;};
   },[]);
 
   const loadData=async(user,{silent=false}={})=>{
