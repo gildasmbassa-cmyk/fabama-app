@@ -52,6 +52,23 @@ jobs:
           grep -q "paiementsReports" app.js
           grep -q "fabama-member-login" app.js
           grep -q "/rest/v1/membres?select=nom" app.js
+          node - <<'NODE'
+          const fs = require('fs');
+          const bundle = fs.readFileSync('app.js', 'utf8');
+          const html = fs.readFileSync('index.html', 'utf8');
+          const checks = [
+            ['PDF generated as Blob', bundle.includes('doc.output("blob")') || bundle.includes("doc.output('blob')")],
+            ['PDF download action', bundle.includes('a.download')],
+            ['Reusable PDF preview component', bundle.includes('ApercuPDF')],
+            ['Responsive PDF preview styles', html.includes('pdf-apercu-view')],
+          ];
+          let failed = false;
+          for (const [label, ok] of checks) {
+            console.log((ok ? 'OK: ' : 'MISSING: ') + label);
+            if (!ok) failed = true;
+          }
+          if (failed) process.exit(1);
+          NODE
           if grep -q "membres_connexion" app.js; then
             echo "Legacy member lookup RPC is still referenced by the frontend bundle"
             exit 1

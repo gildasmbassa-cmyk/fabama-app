@@ -1148,7 +1148,7 @@ function TabMembres({data,role}){
   const filtres=membres.filter(m=>sansAccent(m.nom).includes(sansAccent(search)));
   const [xlEnCours,lancerXL]=useExportExcel();
   const exportXL=()=>lancerXL('membres',data,{liste:filtres});
-  const [pdfEnCours,lancerPDF]=useExportPDF();
+  const [pdfEnCours,lancerPDF,pdfApercu,fermerPDF]=useExportPDF();
   const pdfUn=(m)=>lancerPDF(data,[m],nomFichier(m.nom));
   const avecMvt=filtres.filter(m=>aDesMouvements(data,m));
   const pdfGeneral=()=>lancerPDF(data,[],'Fabama_Situation_Generale_'+ANNEE+'',true);
@@ -1161,8 +1161,8 @@ function TabMembres({data,role}){
         <button className="icon-btn" onClick={exportXL} disabled={xlEnCours} title="Exporter en Excel (document officiel)" aria-label="Exporter la liste en Excel"><Icon n="download"/></button>
       </div>
       <div className="export-pdf">
-        <button className="export-card" onClick={pdfTous} disabled={pdfEnCours||!filtres.length} aria-label="Télécharger les situations individuelles en PDF"><Icon n="users"/><span><b>Situations</b><small>{pdfEnCours?'Génération…':`${avecMvt.length} membres avec mouvements · 1 PDF`}</small></span></button>
-        <button className="export-card" onClick={pdfGeneral} disabled={pdfEnCours} aria-label="Télécharger l'export général en PDF"><Icon n="chart"/><span><b>Export général</b><small>{pdfEnCours?'Génération…':'Tous les mois · tous les membres'}</small></span></button>
+        <button className="export-card" onClick={pdfTous} disabled={pdfEnCours||!filtres.length} aria-label="Prévisualiser les situations individuelles en PDF"><Icon n="users"/><span><b>Situations</b><small>{pdfEnCours?'Génération…':`${avecMvt.length} membres avec mouvements · 1 PDF`}</small></span></button>
+        <button className="export-card" onClick={pdfGeneral} disabled={pdfEnCours} aria-label="Prévisualiser l'export général en PDF"><Icon n="chart"/><span><b>Export général</b><small>{pdfEnCours?'Génération…':'Tous les mois · tous les membres'}</small></span></button>
       </div>
       <div className="list-meta">{filtres.length} membre{filtres.length>1?'s':''}{search?` sur ${membres.length}`:''}</div>
       {filtres.length===0
@@ -1190,6 +1190,7 @@ function TabMembres({data,role}){
       {fiche!=null&&(()=>{const m=membres.find(x=>x.id===fiche);return m?<FicheMembre m={m} data={data} sg={sg} BUREAU={BUREAU}
         onClose={()=>{setFiche(null);setEdit(null);}} pdf={()=>pdfUn(m)} pdfEnCours={pdfEnCours}
         edition={{actif:edit===m.id,ouvrir:()=>ouvrir(m),fermer:()=>setEdit(null),saisie,setSaisie,saisie2,setSaisie2,editMsg,editBusy,enregistrer:()=>enregistrer(m)}}/>:null;})()}
+      {pdfApercu&&<ApercuPDF apercu={pdfApercu} onClose={fermerPDF}/>}
     </div>
   );
 }
@@ -1259,7 +1260,7 @@ function FicheMembre({m,data,sg,BUREAU,onClose,pdf,pdfEnCours,edition:e}){
         </>}
       </div>
 
-      <button className="btn btn-primary btn-block" onClick={pdf} disabled={pdfEnCours}><Icon n="download" size="sm"/>{pdfEnCours?'Génération…':`Situation ${ANNEE} en PDF`}</button>
+      <button className="btn btn-primary btn-block" onClick={pdf} disabled={pdfEnCours}><Icon n="download" size="sm"/>{pdfEnCours?'Génération…':`Prévisualiser la situation ${ANNEE} en PDF`}</button>
     </div>
   </>);
 }
@@ -1994,12 +1995,19 @@ const construirePDFSituations=(jsPDF,logo,data,liste)=>{
       didParseCell:(h)=>{if(h.section==='body'&&h.row.index===9){h.cell.styles.fontStyle='bold';h.cell.styles.fillColor=reste>0?[253,236,234]:[232,245,232];}}});
     titre('Cotisations par AG');
     if(c.length){
-      const cols=COTI_VERSE.map(([k,l])=>[k,l==='Remboursement'?'Rembt':l]);
+      const cols=COTI_VERSE.map(([k,l])=>[k,({Inscription:'Inscr.',Remboursement:'Rembt',Collation:'Collat.'})[l]||l]);
       table({head:[['Mois',...cols.map(x=>x[1]),'Total']],
         body:c.map(x=>[MOIS[x.mois],...cols.map(([k])=>x[k]?pdfF(x[k]):''),pdfF(x.total)]),
         foot:[['Total',...cols.map(([k])=>pdfF(c.reduce((a,x)=>a+(x[k]||0),0))),pdfF(sit.verse)]],
-        styles:{fontSize:7,cellPadding:1.1,lineColor:[200,210,200],lineWidth:0.2,textColor:30,halign:'right'},
-        columnStyles:{0:{halign:'left'}},footStyles:{fillColor:[232,245,232],textColor:20,fontStyle:'bold'}});
+        tableWidth:'wrap',
+        styles:{fontSize:6.5,cellPadding:0.8,overflow:'ellipsize',lineColor:[200,210,200],lineWidth:0.2,textColor:30,halign:'right',minCellWidth:11},
+        columnStyles:{
+          0:{halign:'left',cellWidth:14},
+          1:{cellWidth:15},2:{cellWidth:15},3:{cellWidth:14},4:{cellWidth:15},
+          5:{cellWidth:11},6:{cellWidth:14},7:{cellWidth:18},8:{cellWidth:13},
+          9:{cellWidth:15},10:{cellWidth:18}
+        },
+        footStyles:{fillColor:[232,245,232],textColor:20,fontStyle:'bold'}});
     }else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucune cotisation enregistrée en '+ANNEE+'.',M,y+3);y+=9;}
     titre('Prêts');
     if(sit.prets.length){
@@ -2100,15 +2108,52 @@ const construirePDFGeneral=(jsPDF,logo,data)=>{
 };
 function useExportPDF(){
   const [enCours,setEnCours]=useState(false);
+  const [apercu,setApercu]=useState(null);
+  useEffect(()=>()=>{if(apercu?.url)URL.revokeObjectURL(apercu.url);},[apercu?.url]);
+  const fermer=()=>setApercu(null);
   const lancer=async(data,liste,fichier,general)=>{
     if(enCours)return;setEnCours(true);
-    try{const [jsPDF,logo]=await Promise.all([chargerJsPDF(),chargerLogoB64()]);(general?construirePDFGeneral(jsPDF,logo,data):construirePDFSituations(jsPDF,logo,data,liste)).save(fichier+'.pdf');}
-    catch(e){console.error(e);window.alert('Export PDF impossible : '+(e&&e.message||e));}
+    try{
+      const [jsPDF,logo]=await Promise.all([chargerJsPDF(),chargerLogoB64()]);
+      const doc=general?construirePDFGeneral(jsPDF,logo,data):construirePDFSituations(jsPDF,logo,data,liste);
+      const blob=doc.output('blob');
+      const url=URL.createObjectURL(blob);
+      setApercu({url,fichier:fichier+'.pdf',titre:general?'Situation générale FABAMA':liste.length>1?'Situations des membres FABAMA':'Situation du membre FABAMA'});
+    }
+    catch(e){console.error(e);window.alert('Prévisualisation PDF impossible : '+(e&&e.message||e));}
     finally{setEnCours(false);}
   };
-  return [enCours,lancer];
+  return [enCours,lancer,apercu,fermer];
 }
 // ══ PDF — fin ══
+
+// Aperçu du PDF réellement généré : la prévisualisation et le fichier téléchargé
+// utilisent exactement le même Blob, afin d'éviter les écarts entre aperçu et export.
+function ApercuPDF({apercu,onClose}){
+  const telecharger=()=>{
+    const a=document.createElement('a');
+    a.href=apercu.url;a.download=apercu.fichier;
+    document.body.appendChild(a);a.click();a.remove();
+  };
+  useEffect(()=>{
+    const k=e=>{if(e.key==='Escape')onClose();};
+    window.addEventListener('keydown',k);
+    return()=>window.removeEventListener('keydown',k);
+  },[onClose]);
+  return(
+    <div className="pdf-apercu" role="dialog" aria-modal="true" aria-label={apercu.titre}>
+      <div className="pdf-apercu-bar">
+        <button className="btn btn-secondary" onClick={onClose}><Icon n="left" size="sm"/>Fermer</button>
+        <b>{apercu.titre}</b>
+        <button className="btn btn-primary" onClick={telecharger}><Icon n="download" size="sm"/>Télécharger PDF</button>
+      </div>
+      <div className="pdf-apercu-view">
+        <iframe src={apercu.url} title={apercu.titre}/>
+      </div>
+      <div className="pdf-apercu-hint">Document A4 prêt à télécharger ou à imprimer.</div>
+    </div>
+  );
+}
 
 function DocSituation({moi,d,sit}){
   const c=d.cotisations||[];
