@@ -24,7 +24,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
 
       - name: Install locked dependencies
@@ -35,10 +35,13 @@ jobs:
 
       - name: Verify generated bundle
         run: |
+          set -euo pipefail
           test -s app.js
-          grep -q "Enregistre ici chaque règlement" app.js
+          grep -q "payer_report" app.js
           grep -q "annuler_paiement_report" app.js
+          grep -q "paiementsReports" app.js
           node --check app.js
+          echo "Bundle generated and syntax-checked successfully."
 
       - name: Commit generated bundle
         run: |
