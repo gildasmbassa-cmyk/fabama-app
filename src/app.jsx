@@ -1848,7 +1848,7 @@ Secrétaire Général`;
           <div className="field"><label htmlFor="cq-hote">Famille hôte</label><input id="cq-hote" list="cq-familles" value={hote} onChange={e=>setHote(e.target.value)} placeholder="Nom de la famille"/><datalist id="cq-familles">{[...new Set([...(data.membres||[]).filter(m=>String(m.statut||'actif')==='actif').map(m=>m.nom),...(data.calendrier||[]).map(c=>c.famille_nom).filter(Boolean)])].map(n=><option key={n} value={n}/>)}</datalist></div>
           <div className="field"><label htmlFor="cq-heure">Heure</label><input id="cq-heure" value={heure} onChange={e=>setHeure(e.target.value)} placeholder="16h00"/></div>
         </div>
-        <div className="field"><label htmlFor="cq-lieu">Lieu</label><input id="cq-lieu" value={lieu} onChange={e=>setLieu(e.target.value)} placeholder="Quartier, adresse"/></div>
+        <div className="field"><label htmlFor="cq-lieu">Lieu {role!=='Secrétaire général'&&<span className="note">(modifiable par le Secrétaire général)</span>}</label><input id="cq-lieu" value={lieu} disabled={role!=='Secrétaire général'} onChange={e=>setLieu(e.target.value)} placeholder="Quartier, adresse"/></div>
         <div className="field" style={{marginBottom:18}}><label htmlFor="cq-rep">Repères / itinéraire</label><input id="cq-rep" value={reperes} onChange={e=>setReperes(e.target.value)} placeholder="Comment trouver le lieu"/></div>
         <button className="btn btn-primary btn-block" onClick={generate}><Icon n="megaphone" size="sm"/>Enregistrer la date et générer</button>
         {saveMsg&&<div style={{marginTop:12,marginBottom:-12}}><Alert type={saveMsg.startsWith('⚠️')?'warn':'success'}>{saveMsg.replace(/^(✅|⚠️|📌)\s*/,'')}</Alert></div>}
