@@ -1663,14 +1663,14 @@ function TabReports({data={},role,onSaved}){
   if(!reports.length&&!soldes.length)return <div className="tab-content"><Empty icon="check" title="Aucun impayé" text="Tous les reports des années précédentes sont apurés."/></div>;
   return(
     <div className="tab-content">
-      <div className="band danger">
+      {reports.length>0?<div className="band danger">
         <div className="k">Impayés à recouvrer</div>
         <div className="v">{fmt(total)}<small>F</small></div>
         <div className="band-row">
           <div><div className="l">Membres concernés</div><div className="n">{personnes}</div></div>
           <div><div className="l">Dossiers</div><div className="n">{reports.length}</div></div>
         </div>
-      </div>
+      </div>:<Alert type="success">Tous les reports sont apurés. L'historique des règlements reste consultable ci-dessous.</Alert>}
       {peutPayer&&<p className="intro">Enregistre ici chaque règlement : il sera automatiquement ajouté aux remboursements de la caisse du mois choisi. Ne le ressaisis pas dans la Saisie AG.</p>}
       <div className="list">
         {[...reports,...soldes].map((r,i)=>(
