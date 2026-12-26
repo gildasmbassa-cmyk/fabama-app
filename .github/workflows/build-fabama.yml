@@ -15,13 +15,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - name: Checkout tested commit
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -54,11 +50,39 @@ jobs:
           grep -q "payer_report" app.js
           grep -q "annuler_paiement_report" app.js
           grep -q "paiementsReports" app.js
+          grep -q "membres_connexion" app.js
+          if grep -q "Code membre" app.js; then
+            echo "Stale member-code login UI detected in generated bundle"
+            exit 1
+          fi
           node --check app.js
-          echo "Bundle generated and syntax-checked successfully."
+          echo "Bundle generated, member-name login included, and syntax-checked."
 
-      - name: Synchronize generated bundle on main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  synchronize-bundle:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Build generated bundle
+        run: npm run build
+
+      - name: Commit generated bundle when changed
         run: |
           if git diff --quiet -- app.js; then
             echo "app.js is already synchronized"
