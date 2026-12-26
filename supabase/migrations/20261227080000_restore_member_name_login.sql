@@ -1,4 +1,4 @@
--- FABAMA : rétablir la sélection du membre par son nom avant authentification.
--- La fonction ne retourne que le code et le nom des membres actifs ayant un compte.
--- L'exposition de cette liste aux visiteurs non authentifiés est volontaire pour faciliter la connexion.
-grant execute on function public.membres_connexion() to anon;
+-- Retired legacy migration: the browser no longer calls membres_connexion().
+-- The secure login reads only public.membres.nom under column-level grants and RLS.
+-- Do not restore EXECUTE on the former SECURITY DEFINER RPC, which exposed member codes.
+drop function if exists public.membres_connexion();
