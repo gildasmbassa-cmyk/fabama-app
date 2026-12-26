@@ -6,7 +6,6 @@ on:
       - fix/financial-calculations-2026
     paths-ignore:
       - app.js
-      - .github/workflows/build-fabama.yml
   workflow_dispatch:
 
 permissions:
