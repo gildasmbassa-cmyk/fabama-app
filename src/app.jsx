@@ -1971,10 +1971,12 @@ const detailPret=(p)=>{
 const dateJour=(iso)=>iso?new Date(String(iso).slice(0,10)+'T00:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'}):'';
 const situationMembre=(d)=>{
   const c=d.cotisations||[],S=k=>c.reduce((s,x)=>s+(x[k]||0),0);
+  const remboursements=(d.remboursementsPrets||[]).filter(x=>!x.annule_le);
+  const remboursementsTotal=remboursements.reduce((s,x)=>s+Number(x.capital_rembourse||0)+Number(x.interets||0),0);
   const prets=(d.prets||[]).map(p=>({...p,...detailPret(p)}));
   const tontine=d.tontine||[];
   return {
-    verse:S('total'),epargne:S('epargne'),secours:S('secours'),loto:S('loto'),emprunts:S('emprunt'),aides:S('aide'),
+    verse:S('total')+remboursementsTotal,remboursements,remboursementsTotal,epargne:S('epargne'),secours:S('secours'),loto:S('loto'),emprunts:S('emprunt'),aides:S('aide'),
     moisPayes:new Set(c.map(x=>x.mois)).size,
     prets,pretsDu:prets.reduce((s,p)=>s+p.total_du,0),
     impayes:(d.reports||[]).reduce((s,r)=>s+(r.reste_a_payer||0),0),
@@ -2060,10 +2062,11 @@ const pdfF=(n)=>fmt(n).replace(/[\u202f\u00a0]/g,' '); // l'espace fine de toLoc
 const donneesMembre=(data,m)=>({
   cotisations:(data.cotisations||[]).filter(c=>c.membre_nom===m.nom).sort((a,b)=>a.mois-b.mois),
   prets:(data.prets||[]).filter(p=>p.membre_nom===m.nom),
+  remboursementsPrets:(data.remboursementsPrets||[]).filter(r=>(data.prets||[]).some(p=>Number(p.id)===Number(r.pret_id)&&p.membre_nom===m.nom)), 
   tontine:(data.tontine||[]).filter(t=>t.beneficiaire_nom===m.nom),
   reports:(data.reports||[]).filter(r=>r.membre_nom===m.nom),
 });
-const aDesMouvements=(data,m)=>{const d=donneesMembre(data,m);return d.cotisations.length+d.prets.length+d.tontine.length+d.reports.length>0;};
+const aDesMouvements=(data,m)=>{const d=donneesMembre(data,m);return d.cotisations.length+d.prets.length+d.remboursementsPrets.length+d.tontine.length+d.reports.length>0;};
 const construirePDFSituations=(jsPDF,logo,data,liste)=>{
   const doc=new jsPDF({unit:'mm',format:'a4'});
   const W=210,M=14,VERT=[46,107,46];
@@ -2116,6 +2119,7 @@ const construirePDFSituations=(jsPDF,logo,data,liste)=>{
         columnStyles:{3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right'}}});
       if(sit.prets.some(p=>p.penalite)){y-=3;doc.setFont('helvetica','italic').setFontSize(7.5).setTextColor(90).text('Pénalités : 10 % du solde par mois de retard. Prêt de janvier à août : dès 2 mois après le prêt, jusqu\'au 30 septembre. Prêt de septembre à décembre : dès 1 mois après, jusqu\'à la cassation.',M,y);y+=6;}
     }else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun prêt en '+ANNEE+'.',M,y+3);y+=9;}
+    if(sit.remboursements.length){titre('Journal des remboursements de prêts');table({head:[['Date','Prêt','AG','Capital remboursé','Intérêts','Total']],body:sit.remboursements.map(x=>{const p=d.prets.find(z=>Number(z.id)===Number(x.pret_id));return [fmtDateFR(x.date_paiement),p?.type_credit||('Prêt n°'+x.pret_id),MOIS[x.mois]||'',pdfF(x.capital_rembourse),pdfF(x.interets),pdfF(Number(x.capital_rembourse)+Number(x.interets))];}),columnStyles:{3:{halign:'right'},4:{halign:'right'},5:{halign:'right'}}});}
     titre('Tontine');
     if(sit.tontine.length)table({head:[['Rang','Mois','Statut','Date','Montant']],body:sit.tontine.map(t=>[t.rang,MOIS[t.rang],t.statut,fmtDateFR(t.date_paiement),pdfF(t.pot||120000)+' F']),columnStyles:{4:{halign:'right'}}});
     else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun rang de tontine en '+ANNEE+'.',M,y+3);y+=9;}
