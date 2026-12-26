@@ -2490,7 +2490,7 @@ function App(){
   const [membre,setMembre]=useState(null);      // données personnelles du membre connecté
   const [loginMsg,setLoginMsg]=useState('');
   const [activeTab,setActiveTab]=useState('dashboard');
-  const [data,setData]=useState({membres:[],reunions:[],tontine:[],prets:[],cotisations:[],reports:[],calendrier:[],synthese:[]});
+  const [data,setData]=useState({membres:[],reunions:[],tontine:[],prets:[],cotisations:[],reports:[],paiementsReports:[],calendrier:[],synthese:[]});
   const [loading,setLoading]=useState(true);
   const [offline,setOffline]=useState(!navigator.onLine);
   const [perime,setPerime]=useState(null); // date du dernier chargement réussi quand l'écran montre une copie locale
