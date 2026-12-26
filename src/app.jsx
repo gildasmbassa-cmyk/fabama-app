@@ -145,15 +145,25 @@ const calcSynthese=(data={})=>{
   return Object.values(par).map(({_mois,...m})=>({...m,reunions:`${_mois.size}/${tenues}`}))
     .sort((a,b)=>a.membre.localeCompare(b.membre));
 };
+const moisAvecActivite=(data={})=>{
+  const {cotisations=[],tontine=[],reunions=[]}=data;
+  return Array.from({length:12},(_,i)=>i+1).filter(m=>{
+    const cs=cotisations.filter(c=>Number(c.mois)===m);
+    const r=reunions.find(x=>Number(x.mois)===m);
+    const t=tontine.find(x=>Number(x.rang)===m&&x.statut==='Reçu');
+    return cs.length>0||!!t||!!(r&&(r.date_reunion||Number(r.recettes_diverses)||Number(r.depenses_diverses)));
+  });
+};
 const calcBilans=(data={})=>{
   const {cotisations=[],tontine=[],reunions=[]}=data;
   const out=[];
-  for(let m=1;m<=12;m++){
-    const cs=cotisations.filter(c=>c.mois===m);if(!cs.length)continue;
-    const sum=k=>cs.reduce((s,c)=>s+(c[k]||0),0);
-    const t=tontine.find(x=>x.rang===m&&x.statut==='Reçu');
-    const r=reunions.find(x=>x.mois===m);
-    const e=sum('total')+(r?.recettes_diverses||0),so=sum('emprunt')+sum('aide')+sum('frais_collation')+(t?(t.pot||120000):0)+(r?.depenses_diverses||0);
+  for(const m of moisAvecActivite(data)){
+    const cs=cotisations.filter(c=>Number(c.mois)===m);
+    const sum=k=>cs.reduce((s,c)=>s+Number(c[k]||0),0);
+    const t=tontine.find(x=>Number(x.rang)===m&&x.statut==='Reçu');
+    const r=reunions.find(x=>Number(x.mois)===m);
+    const e=sum('total')+Number(r?.recettes_diverses||0);
+    const so=sum('emprunt')+sum('aide')+sum('frais_collation')+(t?Number(t.pot||120000):0)+Number(r?.depenses_diverses||0);
     out.push({mois:m,date:r?.date_reunion||'',entrees:e,sorties:so,solde:e-so,beneficiaire:t?.beneficiaire_nom||''});
   }
   return out;
@@ -612,7 +622,7 @@ const construireClasseur=(ExcelJS,logoB64,type,data,opts={})=>{
   }
   const ws=wb.addWorksheet('Synthèse annuelle',{views:[{showGridLines:false}]});
   feuilleSyntheseMembres(wb,ctx,data);
-  const mois=[...new Set((data.cotisations||[]).map(c=>c.mois))].sort((a,b)=>a-b);
+  const mois=moisAvecActivite(data);
   const infos=mois.map(m=>infoAG(feuilleAG(wb,ctx,data,m),data,m));
   remplirSyntheseAnnuelle(ws,ctx,infos);poserLogos(ctx);
   wb.title=`Synthèse FABAMA ${ASSO.annee}`;
@@ -1460,9 +1470,11 @@ function TabDetailAG({data,onSaved}){
 
   const cotsMonth=cotisations.filter(c=>c.mois===moisSel);
   const reuMois=(data.reunions||[]).find(z=>z.mois===moisSel)||{};
+  const tontineMois=(data.tontine||[]).find(z=>Number(z.rang)===moisSel&&z.statut==='Reçu');
   const recDivMois=Number(reuMois.recettes_diverses)||0,depDivMois=Number(reuMois.depenses_diverses)||0;
-  const entreesMois=cotsMonth.reduce((s,c)=>s+(c.total||0),0)+recDivMois;
-  const sortiesMois=cotsMonth.reduce((s,c)=>s+(c.emprunt||0)+(c.aide||0),0)+depDivMois;
+  const entreesMois=cotsMonth.reduce((s,c)=>s+Number(c.total||0),0)+recDivMois;
+  const sortiesMois=cotsMonth.reduce((s,c)=>s+Number(c.emprunt||0)+Number(c.aide||0)+Number(c.frais_collation||0),0)+(tontineMois?Number(tontineMois.pot||120000):0)+depDivMois;
+  const moisAvecMouvement=cotsMonth.length>0||!!tontineMois||!!(reuMois.date_reunion||recDivMois||depDivMois);
 
   const passerEnSaisie=()=>{
     const loaded=MEMBRES_LISTE.map(nom=>{
@@ -1481,7 +1493,7 @@ function TabDetailAG({data,onSaved}){
         <select className="select" style={{flex:1}} value={moisSel} onChange={e=>{setMoisSel(Number(e.target.value));setMode('voir');setSaveMsg('');}} aria-label="Mois de l'AG">
           {MOIS.slice(1).map((m,i)=><option key={i} value={i+1}>AG {m} {ANNEE}</option>)}
         </select>
-        <button className="icon-btn" onClick={exportXL} title="Exporter le récapitulatif en Excel" aria-label="Exporter le récapitulatif de l'AG en Excel" disabled={!cotsMonth.length||xlEnCours}><Icon n="download"/></button>
+        <button className="icon-btn" onClick={exportXL} title="Exporter le récapitulatif en Excel" aria-label="Exporter le récapitulatif de l'AG en Excel" disabled={!moisAvecMouvement||xlEnCours}><Icon n="download"/></button>
       </div>
       <div className="segmented full" style={{marginBottom:16}}>
         <button className={mode==='voir'?'on':''} onClick={()=>setMode('voir')}><Icon n="eye" size="sm"/>Consulter</button>
@@ -1489,8 +1501,8 @@ function TabDetailAG({data,onSaved}){
       </div>
 
       {mode==='voir'&&(
-        cotsMonth.length===0
-          ?<Empty icon="clipboard" title={`Rien pour ${MOIS[moisSel]}`} text="Aucune cotisation enregistrée pour ce mois. Utilise « Saisir » pour entrer les montants de l’AG."/>
+        !moisAvecMouvement
+          ?<Empty icon="clipboard" title={`Rien pour ${MOIS[moisSel]}`} text="Aucune cotisation ni opération de caisse enregistrée pour ce mois. Utilise « Saisir » pour entrer les montants de l’AG."/>
           :<>
             <div className="stats">
               <Stat label="Entrées" value={fmt(entreesMois)} unit="F" tone="brand" icon="up"/>
