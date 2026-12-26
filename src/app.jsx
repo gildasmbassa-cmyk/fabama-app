@@ -754,7 +754,7 @@ function Login({onLogin,message}){
   const firstRef=useRef(null);
   useEffect(()=>{setErr(message||'')},[message]);
   useEffect(()=>{if(etape!=='choix'&&firstRef.current)firstRef.current.focus()},[etape,noms]);
-  const chargerNoms=()=>{setNoms(null);supaFetch('/rest/v1/rpc/membres_connexion',{method:'POST',body:'{}'})
+  const chargerNoms=()=>{setNoms(null);supaFetch('/rest/v1/membres?select=nom&order=nom.asc')
     .then(d=>setNoms(Array.isArray(d)?d:[])).catch(()=>{setNoms([]);setErr('Liste des membres indisponible. Vérifiez votre accès internet puis réessayez.');});};
   useEffect(()=>{if(etape==='membre'&&!noms)chargerNoms();},[etape]);
 
