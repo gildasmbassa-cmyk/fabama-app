@@ -1977,14 +1977,17 @@ const construirePDFAg=(jsPDF,logo,data,mois)=>{
   didParseCell:h=>{if(h.section==='body'&&h.row.index===2)h.cell.styles.fillColor=[232,245,232];}});
   y=doc.lastAutoTable.finalY+7;
   doc.setFont('helvetica','bold').setFontSize(10).setTextColor(...V).text('DÉTAIL DES COTISATIONS PAR MEMBRE',M,y);y+=3;
-  const cols=[['epargne','Épargne'],['loto','Loto'],['tontine_versee','Tontine'],['remboursement','Rembt'],['interets','Intérêts'],['frais_collation','Kola'],['emprunt','Emprunt'],['aide','Aide']];
+  // Réutilise la liste canonique des rubriques de l'export général :
+  // inscription, secours, timbres, épargne, loto, tontine, remboursements,
+  // intérêts, collation, emprunts et aides sont tous visibles.
+  const cols=COLS_AG;
   const total=k=>cots.reduce((a,c)=>a+Number(c[k]||0),0),ordre=(data.membres||[]).map(m=>m.nom);
   const lignes=[...cots].sort((a,b)=>ordre.indexOf(a.membre_nom)-ordre.indexOf(b.membre_nom));
   doc.autoTable({startY:y,margin:{left:M,right:M},theme:'grid',styles:base,headStyles:head,
     head:[['Membre',...cols.map(c=>c[1]),'Total versé']],
     body:lignes.map(c=>[c.membre_nom,...cols.map(([k])=>c[k]?pdfF(c[k]):'—'),pdfF(c.total||0)]),
     foot:[['TOTAL',...cols.map(([k])=>pdfF(total(k))),pdfF(cots.reduce((a,c)=>a+Number(c.total||0),0))]],
-    columnStyles:{0:{cellWidth:58},...Object.fromEntries(Array.from({length:cols.length+1},(_,i)=>[i+1,{halign:'right'}]))},
+    columnStyles:{0:{cellWidth:54},...Object.fromEntries(Array.from({length:cols.length+1},(_,i)=>[i+1,{halign:'right',cellWidth:18.5}]))},
     footStyles:{fillColor:[232,245,232],textColor:20,fontStyle:'bold'}});
   y=doc.lastAutoTable.finalY+7;if(y>174){doc.addPage();y=18;}
   doc.setFont('helvetica','bold').setFontSize(10).setTextColor(...V).text('MEMBRES ACTIFS SANS VERSEMENT',M,y);y+=3;
