@@ -1996,8 +1996,8 @@ const construirePDFGeneral=(jsPDF,logo,data)=>{
     columnStyles:{0:{cellWidth:9,halign:'center'},2:R,3:R,4:R,5:R,6:R,7:R,8:R,9:{...R,fontStyle:'bold'}}});
   // 2) Une section par AG : tous les membres, toutes les colonnes
   const bils=calcBilans(data);
-  for(let mois=1;mois<=12;mois++){
-    const rows=cots.filter(c=>c.mois===mois);if(!rows.length)continue;
+  for(const mois of moisAvecActivite(data)){
+    const rows=cots.filter(c=>Number(c.mois)===mois);
     const bil=bils.find(b=>b.mois===mois);
     const reu=(data.reunions||[]).find(r=>r.mois===mois);
     doc.addPage();
