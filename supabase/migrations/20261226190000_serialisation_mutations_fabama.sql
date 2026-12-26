@@ -18,18 +18,30 @@ alter function public.annuler_cloture()
 alter function public.modifier_ag_fabama(integer, integer, date, text, boolean)
   rename to modifier_ag_fabama_impl_20261226;
 
--- Les implémentations ne sont plus des points d'entrée API.
-revoke all on function public.payer_report_impl_20261226(integer, integer, integer, integer, text) from public, anon, authenticated;
-revoke all on function public.annuler_paiement_report_impl_20261226(bigint, text) from public, anon, authenticated;
-revoke all on function public.cloturer_exercice_impl_20261226(jsonb) from public, anon, authenticated;
-revoke all on function public.annuler_cloture_impl_20261226() from public, anon, authenticated;
-revoke all on function public.modifier_ag_fabama_impl_20261226(integer, integer, date, text, boolean) from public, anon, authenticated;
+-- Les implémentations sont déplacées dans le schéma privé, non exposé par PostgREST.
+alter function private.payer_report_impl_20261226(integer, integer, integer, integer, text) set schema private;
+alter function private.annuler_paiement_report_impl_20261226(bigint, text) set schema private;
+alter function private.cloturer_exercice_impl_20261226(jsonb) set schema private;
+alter function private.annuler_cloture_impl_20261226() set schema private;
+alter function private.modifier_ag_fabama_impl_20261226(integer, integer, date, text, boolean) set schema private;
+
+-- Les implémentations privées ne sont exécutables que par authenticated via les wrappers.
+revoke all on function private.payer_report_impl_20261226(integer, integer, integer, integer, text) from public, anon;
+revoke all on function private.annuler_paiement_report_impl_20261226(bigint, text) from public, anon;
+revoke all on function private.cloturer_exercice_impl_20261226(jsonb) from public, anon;
+revoke all on function private.annuler_cloture_impl_20261226() from public, anon;
+revoke all on function private.modifier_ag_fabama_impl_20261226(integer, integer, date, text, boolean) from public, anon;
+grant execute on function private.payer_report_impl_20261226(integer, integer, integer, integer, text) to authenticated;
+grant execute on function private.annuler_paiement_report_impl_20261226(bigint, text) to authenticated;
+grant execute on function private.cloturer_exercice_impl_20261226(jsonb) to authenticated;
+grant execute on function private.annuler_cloture_impl_20261226() to authenticated;
+grant execute on function private.modifier_ag_fabama_impl_20261226(integer, integer, date, text, boolean) to authenticated;
 
 -- 2) Verrou transactionnel commun. La clé est réservée à FABAMA.
 create or replace function private.serialiser_mutations_fabama()
 returns trigger
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $function$
 begin
