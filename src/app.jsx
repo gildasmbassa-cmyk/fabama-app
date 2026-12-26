@@ -1988,7 +1988,8 @@ const construirePDFAg=(jsPDF,logo,data,mois)=>{
   const reunion=(data.reunions||[]).find(r=>Number(r.mois)===Number(mois))||{};
   const tontine=(data.tontine||[]).find(t=>Number(t.rang)===Number(mois)&&t.statut==='Reçu');
   const recettes=Number(reunion.recettes_diverses)||0,depenses=Number(reunion.depenses_diverses)||0;
-  const entrees=cots.reduce((a,c)=>a+Number(c.total||0),0)+recettes;
+  const rembs=(data.remboursementsPrets||[]).filter(x=>Number(x.mois)===Number(mois)&&!x.annule_le);
+  const entrees=cots.reduce((a,c)=>a+Number(c.total||0),0)+rembs.reduce((a,x)=>a+Number(x.capital_rembourse||0)+Number(x.interets||0),0)+recettes;
   const sorties=cots.reduce((a,c)=>a+Number(c.emprunt||0)+Number(c.aide||0)+Number(c.frais_collation||0),0)+(tontine?Number(tontine.pot||120000):0)+depenses;
   const actifs=(data.membres||[]).filter(m=>String(m.statut||'actif')==='actif'),presents=new Set(cots.map(c=>c.membre_nom));
   const absents=actifs.filter(m=>!presents.has(m.nom)),edite=new Date().toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'});
@@ -2022,6 +2023,10 @@ const construirePDFAg=(jsPDF,logo,data,mois)=>{
     foot:[['TOTAL',...cols.map(([k])=>pdfF(total(k))),pdfF(cots.reduce((a,c)=>a+Number(c.total||0),0))]],
     columnStyles:{0:{cellWidth:54},...Object.fromEntries(Array.from({length:cols.length+1},(_,i)=>[i+1,{halign:'right',cellWidth:18.5}]))},
     footStyles:{fillColor:[232,245,232],textColor:20,fontStyle:'bold'}});
+  y=doc.lastAutoTable.finalY+7;
+  if(rembs.length){if(y>174){doc.addPage();y=18;}doc.setFont('helvetica','bold').setFontSize(10).setTextColor(...V).text('REMBOURSEMENTS DE PRÊTS — JOURNAL DÉDIÉ',M,y);y+=3;
+    doc.autoTable({startY:y,margin:{left:M,right:M},theme:'grid',styles:base,headStyles:head,head:[['Membre','Prêt n°','Date','Capital','Intérêts','Total']],body:rembs.map(x=>{const p=(data.prets||[]).find(z=>Number(z.id)===Number(x.pret_id));return [p?.membre_nom||'Membre',String(x.pret_id),fmtDateFR(x.date_paiement),pdfF(x.capital_rembourse),pdfF(x.interets),pdfF(Number(x.capital_rembourse)+Number(x.interets))];}),foot:[['TOTAL','','',pdfF(rembs.reduce((a,x)=>a+Number(x.capital_rembourse),0)),pdfF(rembs.reduce((a,x)=>a+Number(x.interets),0)),pdfF(rembs.reduce((a,x)=>a+Number(x.capital_rembourse)+Number(x.interets),0))]],columnStyles:{3:R,4:R,5:{...R,fontStyle:'bold'}}});
+  }
   y=doc.lastAutoTable.finalY+7;if(y>174){doc.addPage();y=18;}
   doc.setFont('helvetica','bold').setFontSize(10).setTextColor(...V).text('MEMBRES ACTIFS SANS VERSEMENT',M,y);y+=3;
   doc.autoTable({startY:y,margin:{left:M,right:M},theme:'grid',styles:base,headStyles:head,
@@ -2186,6 +2191,9 @@ const construirePDFGeneral=(jsPDF,logo,data)=>{
     foot:[['TOTAL','','','','','',pdfF(prets.reduce((a,p)=>a+p.solde,0)),pdfF(prets.reduce((a,p)=>a+p.penalite,0)),pdfF(prets.reduce((a,p)=>a+p.total_du,0)),'']],
     columnStyles:{4:R,5:R,6:R,7:R,8:{...R,fontStyle:'bold'}}});
   else{doc.setFont('helvetica','normal').setFontSize(9).setTextColor(60).text('Aucun prêt en cours.',M,y+4);y+=8;}
+  const journalAnnuel=(data.remboursementsPrets||[]).filter(x=>!x.annule_le);
+  if(journalAnnuel.length){y+=6;if(y>175){doc.addPage();y=tete('JOURNAL DES REMBOURSEMENTS DE PRÊTS','Opérations actives de l’exercice — capital et intérêts séparés');}
+    y=tab(y,{head:[['Membre','Prêt n°','AG','Date','Capital remboursé','Intérêts','Total']],body:journalAnnuel.map(x=>{const p=(data.prets||[]).find(z=>Number(z.id)===Number(x.pret_id));return [p?.membre_nom||'Membre',String(x.pret_id),MOIS[x.mois]||'',fmtDateFR(x.date_paiement),pdfF(x.capital_rembourse),pdfF(x.interets),pdfF(Number(x.capital_rembourse)+Number(x.interets))];}),foot:[['TOTAL','','','',pdfF(journalAnnuel.reduce((a,x)=>a+Number(x.capital_rembourse),0)),pdfF(journalAnnuel.reduce((a,x)=>a+Number(x.interets),0)),pdfF(journalAnnuel.reduce((a,x)=>a+Number(x.capital_rembourse)+Number(x.interets),0))]],columnStyles:{4:R,5:R,6:{...R,fontStyle:'bold'}}});}
   y+=6;
   y=tab(y,{head:[['AG','Date','Entrées','Sorties','Solde du mois']],
     body:bils.map(b=>{const r=(data.reunions||[]).find(x=>x.mois===b.mois);return [MOIS[b.mois],fmtDateFR(r&&r.date_reunion),pdfF(b.entrees),pdfF(b.sorties),pdfF(b.solde)];}),
