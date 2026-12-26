@@ -50,7 +50,7 @@ begin
   values(r.id,r.membre_id,p_annee,p_mois,'paiement',p_montant,left(nullif(trim(p_note),''),200),auth.uid(),v_qui)
   returning id into v_paiement_id;
   update public.reports_impayes set montant_rembourse=v_nouveau_verse,reste_a_payer=v_total-v_nouveau_verse,updated_at=now(),modifie_par=v_qui,
-    notes=concat_ws(E'\\n',nullif(trim(coalesce(notes,'')),''),to_char((now() at time zone 'Africa/Douala')::date,'DD/MM/YYYY')||' : paiement '||p_montant||' F ('||v_qui||')'||coalesce(' — '||left(nullif(trim(p_note),''),200),''))
+    notes=concat_ws(E'\n',nullif(trim(coalesce(notes,'')),''),to_char((now() at time zone 'Africa/Douala')::date,'DD/MM/YYYY')||' : paiement '||p_montant||' F ('||v_qui||')'||coalesce(' — '||left(nullif(trim(p_note),''),200),''))
   where id=r.id;
   insert into public.cotisations(annee,mois,membre_id,remboursement) values(p_annee,p_mois,r.membre_id,p_montant)
   on conflict(annee,mois,membre_id) do update set remboursement=coalesce(public.cotisations.remboursement,0)+excluded.remboursement;
@@ -79,7 +79,7 @@ begin
   v_qui:=coalesce((select b.nom from public.bureau b where b.id=auth.uid()),'bureau');
   update public.cotisations set remboursement=coalesce(remboursement,0)-v_p.montant where annee=v_p.annee and mois=v_p.mois and membre_id=v_p.membre_id;
   update public.reports_impayes set montant_rembourse=coalesce(montant_rembourse,0)-v_p.montant,reste_a_payer=v_total-(coalesce(montant_rembourse,0)-v_p.montant),updated_at=now(),modifie_par=v_qui,
-    notes=concat_ws(E'\\n',nullif(trim(coalesce(notes,'')),''),to_char((now() at time zone 'Africa/Douala')::date,'DD/MM/YYYY')||' : annulation du paiement '||v_p.montant||' F ('||v_qui||')'||coalesce(' — '||left(nullif(trim(p_note),''),200),''))
+    notes=concat_ws(E'\n',nullif(trim(coalesce(notes,'')),''),to_char((now() at time zone 'Africa/Douala')::date,'DD/MM/YYYY')||' : annulation du paiement '||v_p.montant||' F ('||v_qui||')'||coalesce(' — '||left(nullif(trim(p_note),''),200),''))
   where id=r.id;
   insert into public.paiements_reports(report_id,membre_id,annee,mois,type_operation,montant,paiement_origine_id,note,created_by,created_by_nom)
   values(v_p.report_id,v_p.membre_id,v_p.annee,v_p.mois,'annulation',v_p.montant,v_p.id,left(nullif(trim(p_note),''),200),auth.uid(),v_qui)
