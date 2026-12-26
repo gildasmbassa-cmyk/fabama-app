@@ -199,6 +199,7 @@ const moisEntames=(ech,ref)=>{let n=0;while(n<600&&ajouterMois(ech,n)<ref)n++;re
 // Statut d'un prêt déduit des chiffres : soldé si rien à rembourser, retard si l'échéance est dépassée
 const statutPret=(p)=>{
   const reste=(p.capital||0)-(p.montant_rembourse||0),st=String(p.statut||'').toLowerCase();
+  if(st.startsWith('annul'))return 'annule';
   if(st.startsWith('sold')||reste<=0)return 'solde';
   return aujourdhui()>echeancePret(p)?'retard':'encours';
 };
@@ -1292,17 +1293,17 @@ function TabPrets({data}){
     const statut=statutPret(p);
     const moisRetard=statut==='retard'?moisRetardPret(p):0;
     const penalite=statut==='retard'?Math.round((p.capital-(p.montant_rembourse||0))*0.10*moisPenalite(p)):0;
-    const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0));
+    const solde=statut==='annule'?0:Math.max(0,(p.capital||0)-(p.montant_rembourse||0));
     return {
       membre:p.membre_nom||p.membre||'',type:p.type_credit||p.type||'',capital:p.capital||0,rembourse:p.montant_rembourse||0,
       mois_emprunt:MOIS[p.mois_emprunt]||p.mois_emprunt||'',limite:MOIS[p.mois_limite]||'',
       statut,mois_retard:moisRetard,penalite,solde,total_du:solde+penalite,p,
     };
-  }).sort((a,b)=>({retard:0,encours:1,solde:2}[a.statut]-{retard:0,encours:1,solde:2}[b.statut])||b.total_du-a.total_du);
-  const nb={retard:liste.filter(p=>p.statut==='retard').length,encours:liste.filter(p=>p.statut==='encours').length,solde:liste.filter(p=>p.statut==='solde').length};
+  }).sort((a,b)=>({retard:0,encours:1,solde:2,annule:3}[a.statut]-{retard:0,encours:1,solde:2,annule:3}[b.statut])||b.total_du-a.total_du);
+  const nb={retard:liste.filter(p=>p.statut==='retard').length,encours:liste.filter(p=>p.statut==='encours').length,solde:liste.filter(p=>p.statut==='solde').length,annule:liste.filter(p=>p.statut==='annule').length};
   const totalDu=liste.reduce((s,p)=>s+(p.total_du||0),0);
   const totalCapital=liste.reduce((s,p)=>s+(p.statut==='solde'?0:p.solde),0),totalPen=liste.reduce((s,p)=>s+(p.penalite||0),0);
-  const vus=liste.filter(p=>filtre==='tous'||(filtre==='actifs'?p.statut!=='solde':p.statut===filtre));
+  const vus=liste.filter(p=>filtre==='tous'||(filtre==='actifs'?(p.statut==='retard'||p.statut==='encours'):p.statut===filtre));
   const reportsTotal=(data.reports||[]).reduce((s,r)=>s+(r.reste_a_payer||0),0);
   return(
     <div className="tab-content">
@@ -1313,7 +1314,7 @@ function TabPrets({data}){
       </div>
       {reportsTotal>0&&<Alert type="warn">Impayés 2025 non apurés : <b>{fmt(reportsTotal)} F</b>, suivis dans l’écran Impayés.</Alert>}
       <div className="segmented full" role="tablist" style={{marginBottom:14}}>
-        {[['actifs','En cours',nb.retard+nb.encours],nb.encours>0&&nb.retard>0&&['retard','En retard',nb.retard],['solde','Soldés',nb.solde],['tous','Tous',liste.length]].filter(Boolean).map(([k,l,c])=>(
+        {[['actifs','En cours',nb.retard+nb.encours],nb.encours>0&&nb.retard>0&&['retard','En retard',nb.retard],['solde','Soldés',nb.solde],nb.annule>0&&['annule','Annulés',nb.annule],['tous','Tous',liste.length]].filter(Boolean).map(([k,l,c])=>(
           <button key={k} className={filtre===k?'on':''} onClick={()=>setFiltre(k)} role="tab" aria-selected={filtre===k}>{l}<span className="cnt">{c}</span></button>
         ))}
       </div>
@@ -1327,13 +1328,13 @@ function TabPrets({data}){
               <div className="row-title">{p.membre}</div>
               <div className="row-sub">Crédit {p.type} · {p.mois_emprunt}{p.limite?` → ${p.limite}`:''}</div>
             </div>
-            {p.statut==='retard'?<Chip tone="danger" icon="alert">Retard</Chip>:p.statut==='solde'?<Chip tone="ok" icon="check">Soldé</Chip>:<Chip tone="warn" icon="clock">En cours</Chip>}
+            {p.statut==='annule'?<Chip>Annulé</Chip>:p.statut==='retard'?<Chip tone="danger" icon="alert">Retard</Chip>:p.statut==='solde'?<Chip tone="ok" icon="check">Soldé</Chip>:<Chip tone="warn" icon="clock">En cours</Chip>}
           </div>
           <div className="loan-mid">
             <div className="loan-line" style={{marginBottom:6}}><span>Remboursé <b>{fmt(p.rembourse)} F</b> sur {fmt(p.capital)} F</span><span>{p.capital?Math.min(100,Math.round(p.rembourse/p.capital*100)):0} %</span></div>
             <Progress value={p.rembourse} max={p.capital}/>
           </div>
-          {p.statut!=='solde'&&(
+          {p.statut!=='solde'&&p.statut!=='annule'&&(
             <div className="loan-foot">
               {p.statut==='retard'
                 ?<span className="late"><Icon n="alert" size="sm"/><span>{p.mois_retard} mois de retard{p.penalite?<><br/><span style={{fontWeight:500}}>pénalité {fmt(p.penalite)} F</span></>:<><br/><span style={{fontWeight:500}}>pas de pénalité : arrêt des pénalités avant l’échéance</span></>}</span></span>
@@ -1424,7 +1425,7 @@ function TabDetailAG({data,onSaved}){
   const inactif=Object.fromEntries((data.membres||[]).map(m=>[m.nom,String(m.statut||'actif')!=='actif']));
   const [voirInactifs,setVoirInactifs]=useState(false);
   // Rappel de ce que doit le membre (prêts en cours + impayés reportés), même calcul que l'onglet Prêts
-  const duDe=(nom)=>{const pr=(data.prets||[]).filter(p=>p.membre_nom===nom).map(detailPret).filter(p=>p.statut!=='solde');
+  const duDe=(nom)=>{const pr=(data.prets||[]).filter(p=>p.membre_nom===nom).map(detailPret).filter(p=>p.statut!=='solde'&&p.statut!=='annule');
     const rp=(data.reports||[]).filter(r=>r.membre_nom===nom&&(r.reste_a_payer||0)>0);
     return {pret:pr.reduce((s,p)=>s+p.total_du,0),pen:pr.reduce((s,p)=>s+p.penalite,0),retard:pr.some(p=>p.statut==='retard'),report:rp.reduce((s,r)=>s+(r.reste_a_payer||0),0)};};
   const emptyRow=(nom)=>({membre_nom:nom,epargne:0,loto:0,tontine_versee:0,remboursement:0,interets:0,emprunt:0,aide:0,frais_collation:0});
@@ -1864,7 +1865,7 @@ const moisRetardPret=(p)=>moisEntames(echeancePret(p),aujourdhui());
 const moisPenalite=(p)=>{const t=aujourdhui(),f=finPenalite(p);return moisEntames(echeancePret(p),t<f?t:f);};
 const detailPret=(p)=>{
   const statut=statutPret(p),retard=statut==='retard'?moisRetardPret(p):0;
-  const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0)),penalite=statut==='retard'?Math.round(solde*0.10*moisPenalite(p)):0;
+  const solde=statut==='annule'?0:Math.max(0,(p.capital||0)-(p.montant_rembourse||0)),penalite=statut==='retard'?Math.round(solde*0.10*moisPenalite(p)):0;
   return {statut,retard,solde,penalite,total_du:solde+penalite};
 };
 const dateJour=(iso)=>iso?new Date(String(iso).slice(0,10)+'T00:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'}):'';
@@ -1943,7 +1944,7 @@ const construirePDFSituations=(jsPDF,logo,data,liste)=>{
     titre('Prêts');
     if(sit.prets.length){
       table({head:[['Crédit','Emprunté','Échéance','Capital','Remboursé','Pénalité','Reste dû','Statut']],
-        body:sit.prets.map(p=>[p.type_credit,MOIS[p.mois_emprunt]||'',MOIS[p.mois_limite]||'',pdfF(p.capital),pdfF(p.montant_rembourse||0),p.penalite?pdfF(p.penalite):'',pdfF(p.total_du),p.statut==='solde'?'Soldé':p.statut==='retard'?'En retard':'En cours']),
+        body:sit.prets.map(p=>[p.type_credit,MOIS[p.mois_emprunt]||'',MOIS[p.mois_limite]||'',pdfF(p.capital),pdfF(p.montant_rembourse||0),p.penalite?pdfF(p.penalite):'',pdfF(p.total_du),p.statut==='annule'?'Annulé':p.statut==='solde'?'Soldé':p.statut==='retard'?'En retard':'En cours']),
         columnStyles:{3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right'}}});
       if(sit.prets.some(p=>p.penalite)){y-=3;doc.setFont('helvetica','italic').setFontSize(7.5).setTextColor(90).text('Pénalités : 10 % du solde par mois de retard. Prêt de janvier à août : dès 2 mois après le prêt, jusqu\'au 30 septembre. Prêt de septembre à décembre : dès 1 mois après, jusqu\'à la cassation.',M,y);y+=6;}
     }else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun prêt en '+ANNEE+'.',M,y+3);y+=9;}
