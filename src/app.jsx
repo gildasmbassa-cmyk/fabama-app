@@ -2529,7 +2529,7 @@ function App(){
       setRole(bureau?.[0]?.role||'membre');
       const fresh={membres:m||[],reunions:r||[],tontine:t||[],prets:p||[],cotisations:cotsNorm,reports:rep||[],paiementsReports:payments||[],calendrier:cal||[],synthese:[],_maj:new Date().toISOString(),_charge:{prets:Array.isArray(p),reports:Array.isArray(rep),paiementsReports:Array.isArray(payments)}};
       // Repli hors ligne : dernier chargement réussi, gardé sur l'appareil du membre connecté (effacé à la déconnexion)
-      const ok=[m,r,t,p,cots,cal,payments].every(x=>Array.isArray(x));
+      const ok=[m,r,t,p,cots,rep,cal,payments].every(x=>Array.isArray(x));
       if(ok){try{localStorage.setItem(cacheKey(),JSON.stringify(fresh))}catch(e){}majDatesAG(fresh.reunions);setData(fresh);setPerime(null);}
       else{let c=null;try{c=JSON.parse(localStorage.getItem(cacheKey())||'null')}catch(e){}majDatesAG((c||fresh).reunions);setData(c||fresh);setPerime(c?(c._maj||'inconnue'):'aucune');}
     }catch(e){console.error(e)}
