@@ -145,15 +145,25 @@ const calcSynthese=(data={})=>{
   return Object.values(par).map(({_mois,...m})=>({...m,reunions:`${_mois.size}/${tenues}`}))
     .sort((a,b)=>a.membre.localeCompare(b.membre));
 };
+const moisAvecActivite=(data={})=>{
+  const {cotisations=[],tontine=[],reunions=[]}=data;
+  return Array.from({length:12},(_,i)=>i+1).filter(m=>{
+    const cs=cotisations.filter(c=>Number(c.mois)===m);
+    const r=reunions.find(x=>Number(x.mois)===m);
+    const t=tontine.find(x=>Number(x.rang)===m&&x.statut==='Reçu');
+    return cs.length>0||!!t||!!(r&&(r.date_reunion||Number(r.recettes_diverses)||Number(r.depenses_diverses)));
+  });
+};
 const calcBilans=(data={})=>{
   const {cotisations=[],tontine=[],reunions=[]}=data;
   const out=[];
-  for(let m=1;m<=12;m++){
-    const cs=cotisations.filter(c=>c.mois===m);if(!cs.length)continue;
-    const sum=k=>cs.reduce((s,c)=>s+(c[k]||0),0);
-    const t=tontine.find(x=>x.rang===m&&x.statut==='Reçu');
-    const r=reunions.find(x=>x.mois===m);
-    const e=sum('total')+(r?.recettes_diverses||0),so=sum('emprunt')+sum('aide')+sum('frais_collation')+(t?(t.pot||120000):0)+(r?.depenses_diverses||0);
+  for(const m of moisAvecActivite(data)){
+    const cs=cotisations.filter(c=>Number(c.mois)===m);
+    const sum=k=>cs.reduce((s,c)=>s+Number(c[k]||0),0);
+    const t=tontine.find(x=>Number(x.rang)===m&&x.statut==='Reçu');
+    const r=reunions.find(x=>Number(x.mois)===m);
+    const e=sum('total')+Number(r?.recettes_diverses||0);
+    const so=sum('emprunt')+sum('aide')+sum('frais_collation')+(t?Number(t.pot||120000):0)+Number(r?.depenses_diverses||0);
     out.push({mois:m,date:r?.date_reunion||'',entrees:e,sorties:so,solde:e-so,beneficiaire:t?.beneficiaire_nom||''});
   }
   return out;
@@ -189,6 +199,7 @@ const moisEntames=(ech,ref)=>{let n=0;while(n<600&&ajouterMois(ech,n)<ref)n++;re
 // Statut d'un prêt déduit des chiffres : soldé si rien à rembourser, retard si l'échéance est dépassée
 const statutPret=(p)=>{
   const reste=(p.capital||0)-(p.montant_rembourse||0),st=String(p.statut||'').toLowerCase();
+  if(st.startsWith('annul'))return 'annule';
   if(st.startsWith('sold')||reste<=0)return 'solde';
   return aujourdhui()>echeancePret(p)?'retard':'encours';
 };
@@ -612,7 +623,7 @@ const construireClasseur=(ExcelJS,logoB64,type,data,opts={})=>{
   }
   const ws=wb.addWorksheet('Synthèse annuelle',{views:[{showGridLines:false}]});
   feuilleSyntheseMembres(wb,ctx,data);
-  const mois=[...new Set((data.cotisations||[]).map(c=>c.mois))].sort((a,b)=>a-b);
+  const mois=moisAvecActivite(data);
   const infos=mois.map(m=>infoAG(feuilleAG(wb,ctx,data,m),data,m));
   remplirSyntheseAnnuelle(ws,ctx,infos);poserLogos(ctx);
   wb.title=`Synthèse FABAMA ${ASSO.annee}`;
@@ -694,7 +705,6 @@ function Login({onLogin,message}){
   const [espace,setEspace]=useState(null);   // choix sur l'écran d'accueil
   const [etape,setEtape]=useState('choix');  // 'choix' | 'membre' | 'bureau' | 'nouveau' (1re connexion)
   const [code,setCode]=useState('');
-  const [noms,setNoms]=useState(null);       // membres actifs (nom + ID) pour la liste de connexion
   const [profilTmp,setProfilTmp]=useState(null);
   const [n1,setN1]=useState(''),[n2,setN2]=useState('');
   const [role,setRole]=useState('');
@@ -705,10 +715,7 @@ function Login({onLogin,message}){
   const [ok,setOk]=useState(false);
   const firstRef=useRef(null);
   useEffect(()=>{setErr(message||'')},[message]);
-  useEffect(()=>{if(etape!=='choix'&&firstRef.current)firstRef.current.focus()},[etape,noms]);
-  const chargerNoms=()=>{setNoms(null);supaFetch('/rest/v1/rpc/membres_connexion',{method:'POST',body:'{}'})
-    .then(d=>setNoms(Array.isArray(d)?d:[])).catch(()=>{setNoms([]);setErr('Liste des membres indisponible. Vérifiez votre accès internet puis réessayez.');});};
-  useEffect(()=>{if(etape==='membre'&&!noms)chargerNoms();},[etape]);
+  useEffect(()=>{if(etape!=='choix'&&firstRef.current)firstRef.current.focus()},[etape]);
 
   const ouvrir=()=>{if(!espace)return;setErr('');setPass('');setShowPass(false);setEtape(espace);};
   const retour=()=>{setErr('');setPass('');setEtape('choix');};
@@ -721,8 +728,7 @@ function Login({onLogin,message}){
     let email;
     if(etape==='membre'){
       const c=normCode(code);
-      if(!c){setErr('Sélectionnez votre nom dans la liste.');return;}
-      if(!/^FBM\d{3}$/.test(c)||!pass){setErr(MSG_IDENTIFIANTS);return;}
+      if(!/^FBM\d{3}$/.test(c)||!pass){setErr('Saisissez un code membre valide et votre mot de passe.');return;}
       email=c.toLowerCase()+'@membres.fabama.cm';
     }else{
       const r=BUREAU_ROLES.find(x=>x.role===role);
@@ -843,15 +849,15 @@ function Login({onLogin,message}){
             </div>
             {etape==='membre'?(
               <div className="lg-field">
-                <label htmlFor="lg-code">Nom du membre</label>
+                <label htmlFor="lg-code">Code membre</label>
                 <div className="lg-input">
                   <Icon n="user" size="sm"/>
-                  <select id="lg-code" ref={firstRef} value={code} onChange={e=>setCode(e.target.value)} disabled={!noms} autoComplete="username">
-                    <option value="">{noms?'Sélectionnez votre nom':'Chargement de la liste…'}</option>
-                    {(noms||[]).map(m=><option key={m.code} value={m.code}>{m.nom}</option>)}
-                  </select>
+                  <input id="lg-code" ref={firstRef} type="text" value={code}
+                    onChange={e=>setCode(e.target.value.toUpperCase())}
+                    placeholder="Ex. FBM001" autoComplete="username" maxLength={6}
+                    inputMode="text" spellCheck={false}/>
                 </div>
-                {noms&&noms.length===0&&<button type="button" className="lg-back" style={{margin:'6px 0 0'}} onClick={()=>{setErr('');chargerNoms();}}>Recharger la liste</button>}
+                <p className="lg-help">Saisissez le code qui vous a été communiqué par le Bureau.</p>
               </div>
             ):(
               <div className="lg-field">
@@ -1282,17 +1288,17 @@ function TabPrets({data}){
     const statut=statutPret(p);
     const moisRetard=statut==='retard'?moisRetardPret(p):0;
     const penalite=statut==='retard'?Math.round((p.capital-(p.montant_rembourse||0))*0.10*moisPenalite(p)):0;
-    const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0));
+    const solde=statut==='annule'?0:Math.max(0,(p.capital||0)-(p.montant_rembourse||0));
     return {
       membre:p.membre_nom||p.membre||'',type:p.type_credit||p.type||'',capital:p.capital||0,rembourse:p.montant_rembourse||0,
       mois_emprunt:MOIS[p.mois_emprunt]||p.mois_emprunt||'',limite:MOIS[p.mois_limite]||'',
       statut,mois_retard:moisRetard,penalite,solde,total_du:solde+penalite,p,
     };
-  }).sort((a,b)=>({retard:0,encours:1,solde:2}[a.statut]-{retard:0,encours:1,solde:2}[b.statut])||b.total_du-a.total_du);
-  const nb={retard:liste.filter(p=>p.statut==='retard').length,encours:liste.filter(p=>p.statut==='encours').length,solde:liste.filter(p=>p.statut==='solde').length};
+  }).sort((a,b)=>({retard:0,encours:1,solde:2,annule:3}[a.statut]-{retard:0,encours:1,solde:2,annule:3}[b.statut])||b.total_du-a.total_du);
+  const nb={retard:liste.filter(p=>p.statut==='retard').length,encours:liste.filter(p=>p.statut==='encours').length,solde:liste.filter(p=>p.statut==='solde').length,annule:liste.filter(p=>p.statut==='annule').length};
   const totalDu=liste.reduce((s,p)=>s+(p.total_du||0),0);
   const totalCapital=liste.reduce((s,p)=>s+(p.statut==='solde'?0:p.solde),0),totalPen=liste.reduce((s,p)=>s+(p.penalite||0),0);
-  const vus=liste.filter(p=>filtre==='tous'||(filtre==='actifs'?p.statut!=='solde':p.statut===filtre));
+  const vus=liste.filter(p=>filtre==='tous'||(filtre==='actifs'?(p.statut==='retard'||p.statut==='encours'):p.statut===filtre));
   const reportsTotal=(data.reports||[]).reduce((s,r)=>s+(r.reste_a_payer||0),0);
   return(
     <div className="tab-content">
@@ -1303,7 +1309,7 @@ function TabPrets({data}){
       </div>
       {reportsTotal>0&&<Alert type="warn">Impayés 2025 non apurés : <b>{fmt(reportsTotal)} F</b>, suivis dans l’écran Impayés.</Alert>}
       <div className="segmented full" role="tablist" style={{marginBottom:14}}>
-        {[['actifs','En cours',nb.retard+nb.encours],nb.encours>0&&nb.retard>0&&['retard','En retard',nb.retard],['solde','Soldés',nb.solde],['tous','Tous',liste.length]].filter(Boolean).map(([k,l,c])=>(
+        {[['actifs','En cours',nb.retard+nb.encours],nb.encours>0&&nb.retard>0&&['retard','En retard',nb.retard],['solde','Soldés',nb.solde],nb.annule>0&&['annule','Annulés',nb.annule],['tous','Tous',liste.length]].filter(Boolean).map(([k,l,c])=>(
           <button key={k} className={filtre===k?'on':''} onClick={()=>setFiltre(k)} role="tab" aria-selected={filtre===k}>{l}<span className="cnt">{c}</span></button>
         ))}
       </div>
@@ -1317,13 +1323,13 @@ function TabPrets({data}){
               <div className="row-title">{p.membre}</div>
               <div className="row-sub">Crédit {p.type} · {p.mois_emprunt}{p.limite?` → ${p.limite}`:''}</div>
             </div>
-            {p.statut==='retard'?<Chip tone="danger" icon="alert">Retard</Chip>:p.statut==='solde'?<Chip tone="ok" icon="check">Soldé</Chip>:<Chip tone="warn" icon="clock">En cours</Chip>}
+            {p.statut==='annule'?<Chip>Annulé</Chip>:p.statut==='retard'?<Chip tone="danger" icon="alert">Retard</Chip>:p.statut==='solde'?<Chip tone="ok" icon="check">Soldé</Chip>:<Chip tone="warn" icon="clock">En cours</Chip>}
           </div>
           <div className="loan-mid">
             <div className="loan-line" style={{marginBottom:6}}><span>Remboursé <b>{fmt(p.rembourse)} F</b> sur {fmt(p.capital)} F</span><span>{p.capital?Math.min(100,Math.round(p.rembourse/p.capital*100)):0} %</span></div>
             <Progress value={p.rembourse} max={p.capital}/>
           </div>
-          {p.statut!=='solde'&&(
+          {p.statut!=='solde'&&p.statut!=='annule'&&(
             <div className="loan-foot">
               {p.statut==='retard'
                 ?<span className="late"><Icon n="alert" size="sm"/><span>{p.mois_retard} mois de retard{p.penalite?<><br/><span style={{fontWeight:500}}>pénalité {fmt(p.penalite)} F</span></>:<><br/><span style={{fontWeight:500}}>pas de pénalité : arrêt des pénalités avant l’échéance</span></>}</span></span>
@@ -1366,7 +1372,7 @@ function TabReunions({data}){
           <div><div className="l">Sorties</div><div className="n down">−{fmt(total_s)} F</div></div>
         </div>
       </div>
-      <p className="intro">Sorties = capital prêté + aides + tontine versée + kola.</p>
+      <p className="intro">Le Kola est comptabilisé dans les versements collectés et dans les sorties de collation, selon la règle actuelle de l'association. Les dépenses diverses restent enregistrées séparément.</p>
       <div className="list">
         {MOIS.slice(1).map((m,i)=>{
           const r=liste.find(x=>x.mois===i+1);
@@ -1414,14 +1420,14 @@ function TabDetailAG({data,onSaved}){
   const inactif=Object.fromEntries((data.membres||[]).map(m=>[m.nom,String(m.statut||'actif')!=='actif']));
   const [voirInactifs,setVoirInactifs]=useState(false);
   // Rappel de ce que doit le membre (prêts en cours + impayés reportés), même calcul que l'onglet Prêts
-  const duDe=(nom)=>{const pr=(data.prets||[]).filter(p=>p.membre_nom===nom).map(detailPret).filter(p=>p.statut!=='solde');
+  const duDe=(nom)=>{const pr=(data.prets||[]).filter(p=>p.membre_nom===nom).map(detailPret).filter(p=>p.statut!=='solde'&&p.statut!=='annule');
     const rp=(data.reports||[]).filter(r=>r.membre_nom===nom&&(r.reste_a_payer||0)>0);
     return {pret:pr.reduce((s,p)=>s+p.total_du,0),pen:pr.reduce((s,p)=>s+p.penalite,0),retard:pr.some(p=>p.statut==='retard'),report:rp.reduce((s,r)=>s+(r.reste_a_payer||0),0)};};
   const emptyRow=(nom)=>({membre_nom:nom,epargne:0,loto:0,tontine_versee:0,remboursement:0,interets:0,emprunt:0,aide:0,frais_collation:0});
   const [rows,setRows]=useState(MEMBRES_LISTE.map(emptyRow));
   const updateRow=(i,field,val)=>{const r=[...rows];r[i]={...r[i],[field]:Number(val)||0};setRows(r);};
   const totalRow=(r)=>(r.epargne||0)+(r.loto||0)+(r.tontine_versee||0)+(r.remboursement||0)+(r.interets||0)+(r.frais_collation||0);
-  const sortiesRow=(r)=>(r.emprunt||0)+(r.aide||0);
+  const sortiesRow=(r)=>(r.emprunt||0)+(r.aide||0)+(r.frais_collation||0);
   const totalEntrees=rows.reduce((s,r)=>s+totalRow(r),0);
   const totalSorties=rows.reduce((s,r)=>s+sortiesRow(r),0);
 
@@ -1460,9 +1466,11 @@ function TabDetailAG({data,onSaved}){
 
   const cotsMonth=cotisations.filter(c=>c.mois===moisSel);
   const reuMois=(data.reunions||[]).find(z=>z.mois===moisSel)||{};
+  const tontineMois=(data.tontine||[]).find(z=>Number(z.rang)===moisSel&&z.statut==='Reçu');
   const recDivMois=Number(reuMois.recettes_diverses)||0,depDivMois=Number(reuMois.depenses_diverses)||0;
-  const entreesMois=cotsMonth.reduce((s,c)=>s+(c.total||0),0)+recDivMois;
-  const sortiesMois=cotsMonth.reduce((s,c)=>s+(c.emprunt||0)+(c.aide||0),0)+depDivMois;
+  const entreesMois=cotsMonth.reduce((s,c)=>s+Number(c.total||0),0)+recDivMois;
+  const sortiesMois=cotsMonth.reduce((s,c)=>s+Number(c.emprunt||0)+Number(c.aide||0)+Number(c.frais_collation||0),0)+(tontineMois?Number(tontineMois.pot||120000):0)+depDivMois;
+  const moisAvecMouvement=cotsMonth.length>0||!!tontineMois||!!(reuMois.date_reunion||recDivMois||depDivMois);
 
   const passerEnSaisie=()=>{
     const loaded=MEMBRES_LISTE.map(nom=>{
@@ -1481,7 +1489,7 @@ function TabDetailAG({data,onSaved}){
         <select className="select" style={{flex:1}} value={moisSel} onChange={e=>{setMoisSel(Number(e.target.value));setMode('voir');setSaveMsg('');}} aria-label="Mois de l'AG">
           {MOIS.slice(1).map((m,i)=><option key={i} value={i+1}>AG {m} {ANNEE}</option>)}
         </select>
-        <button className="icon-btn" onClick={exportXL} title="Exporter le récapitulatif en Excel" aria-label="Exporter le récapitulatif de l'AG en Excel" disabled={!cotsMonth.length||xlEnCours}><Icon n="download"/></button>
+        <button className="icon-btn" onClick={exportXL} title="Exporter le récapitulatif en Excel" aria-label="Exporter le récapitulatif de l'AG en Excel" disabled={!moisAvecMouvement||xlEnCours}><Icon n="download"/></button>
       </div>
       <div className="segmented full" style={{marginBottom:16}}>
         <button className={mode==='voir'?'on':''} onClick={()=>setMode('voir')}><Icon n="eye" size="sm"/>Consulter</button>
@@ -1489,12 +1497,12 @@ function TabDetailAG({data,onSaved}){
       </div>
 
       {mode==='voir'&&(
-        cotsMonth.length===0
-          ?<Empty icon="clipboard" title={`Rien pour ${MOIS[moisSel]}`} text="Aucune cotisation enregistrée pour ce mois. Utilise « Saisir » pour entrer les montants de l’AG."/>
+        !moisAvecMouvement
+          ?<Empty icon="clipboard" title={`Rien pour ${MOIS[moisSel]}`} text="Aucune cotisation ni opération de caisse enregistrée pour ce mois. Utilise « Saisir » pour entrer les montants de l’AG."/>
           :<>
             <div className="stats">
               <Stat label="Entrées" value={fmt(entreesMois)} unit="F" tone="brand" icon="up"/>
-              <Stat label={depDivMois?'Emprunts, aides, divers':'Emprunts + aides'} value={fmt(sortiesMois)} unit="F" tone="danger" icon="dn"/>
+              <Stat label="Sorties de caisse" value={fmt(sortiesMois)} unit="F" tone="danger" icon="dn"/>
             </div>
             {(recDivMois>0||depDivMois>0)&&<div className="list" style={{marginBottom:12}}>
               {recDivMois>0&&<div className="row"><div className="row-main"><div className="row-title">{reuMois.libelle_recettes||'Recettes diverses'}</div><div className="row-sub">Entrée hors cotisations</div></div><Amt v={recDivMois} tone="pos"/></div>}
@@ -1625,30 +1633,43 @@ function TabReports({data={},role,onSaved}){
   const [note,setNote]=useState('');
   const [enCours,setEnCours]=useState(false);
   const [msg,setMsg]=useState(null);
+  const [moisPaiement,setMoisPaiement]=useState(()=>new Date().getMonth()+1);
   const ouvrir=(id)=>{setOuvert(ouvert===id?null:id);setMontant('');setNote('');setMsg(null);};
-  const enregistrer=async(r,signe)=>{
+  const enregistrer=async(r)=>{
     const v=Math.round(Number(montant)||0);
     if(v<=0){setMsg({type:'warn',t:'Saisis un montant.'});return;}
+    if(v>Number(r.reste_a_payer||0)){setMsg({type:'warn',t:`Le montant dépasse le solde restant (${fmt(r.reste_a_payer)} F).`});return;}
     setEnCours(true);setMsg(null);
     try{
-      const x=await supaFetch('/rest/v1/rpc/payer_report',{method:'POST',body:JSON.stringify({p_id:r.id,p_montant:signe*v,p_note:note||null})});
-      setMsg({type:'success',t:`${signe>0?'Paiement':'Correction'} enregistré${signe>0?'':'e'}. Reste à payer : ${fmt(x&&x.reste)} F.`});
-      setMontant('');setNote('');onSaved&&onSaved();
+      const x=await supaFetch('/rest/v1/rpc/payer_report',{method:'POST',body:JSON.stringify({p_id:r.id,p_montant:v,p_annee:ANNEE,p_mois:moisPaiement,p_note:note||null})});
+      setMontant('');setNote('');
+      const actualise=onSaved?await onSaved():true;
+      setMsg(actualise===false?{type:'warn',t:`Paiement enregistré (reste ${fmt(x&&x.reste)} F), mais l'actualisation a échoué. Recharge les données avant une nouvelle opération.`}:{type:'success',t:`Paiement enregistré. Reste à payer : ${fmt(x&&x.reste)} F.`});
     }catch(e){setMsg({type:'danger',t:'Non enregistré : '+(e&&e.message||e)});}
     setEnCours(false);
   };
-  if(!reports.length)return <div className="tab-content"><Empty icon="check" title="Aucun impayé" text="Tous les reports des années précédentes sont apurés."/></div>;
+  const annulerPaiement=async(p)=>{
+    if(!confirm(`Annuler le paiement de ${fmt(p.montant)} F du ${fmtDateFR(p.created_at)} ? La caisse et le dossier d'impayé seront corrigés ensemble.`))return;
+    setEnCours(true);setMsg(null);
+    try{
+      const x=await supaFetch('/rest/v1/rpc/annuler_paiement_report',{method:'POST',body:JSON.stringify({p_paiement_id:p.id,p_note:'Annulation demandée depuis FABAMA'})});
+      const actualise=onSaved?await onSaved():true;
+      setMsg(actualise===false?{type:'warn',t:`Annulation effectuée (reste ${fmt(x&&x.reste)} F), mais l'actualisation a échoué. Recharge les données avant une nouvelle opération.`}:{type:'success',t:`Paiement annulé. Reste à payer : ${fmt(x&&x.reste)} F.`});
+    }catch(e){setMsg({type:'danger',t:'Annulation refusée : '+(e&&e.message||e)});}
+    setEnCours(false);
+  };
+  if(!reports.length&&!soldes.length)return <div className="tab-content"><Empty icon="check" title="Aucun impayé" text="Tous les reports des années précédentes sont apurés."/></div>;
   return(
     <div className="tab-content">
-      <div className="band danger">
+      {reports.length>0?<div className="band danger">
         <div className="k">Impayés à recouvrer</div>
         <div className="v">{fmt(total)}<small>F</small></div>
         <div className="band-row">
           <div><div className="l">Membres concernés</div><div className="n">{personnes}</div></div>
           <div><div className="l">Dossiers</div><div className="n">{reports.length}</div></div>
         </div>
-      </div>
-      {peutPayer&&<p className="intro">Touche un impayé pour enregistrer un paiement. L’argent encaissé en AG se saisit aussi dans la Saisie AG (colonne Rembours.), pour que la caisse le compte.</p>}
+      </div>:<Alert type="success">Tous les reports sont apurés. L'historique des règlements reste consultable ci-dessous.</Alert>}
+      {peutPayer&&<p className="intro">Enregistre ici chaque règlement : il sera automatiquement ajouté aux remboursements de la caisse du mois choisi. Ne le ressaisis pas dans la Saisie AG.</p>}
       <div className="list">
         {[...reports,...soldes].map((r,i)=>(
           <React.Fragment key={r.id||i}>
@@ -1664,14 +1685,15 @@ function TabReports({data={},role,onSaved}){
           {peutPayer&&ouvert===r.id&&(
             <div style={{padding:'12px 14px',borderBottom:'1px solid var(--line2)',background:'var(--line2)'}}>
               <div className="form-row">
-                <div className="field" style={{margin:0}}><label htmlFor={`pay-m-${r.id}`}>Montant (F)</label><input id={`pay-m-${r.id}`} type="number" min="1" inputMode="numeric" value={montant} onChange={e=>setMontant(e.target.value)} placeholder={`max ${fmt(r.reste_a_payer)}`}/></div>
-                <div className="field" style={{margin:0}}><label htmlFor={`pay-n-${r.id}`}>Note (facultatif)</label><input id={`pay-n-${r.id}`} value={note} onChange={e=>setNote(e.target.value)} placeholder="ex. AG de janvier"/></div>
+                <div className="field" style={{margin:0}}><label htmlFor={`pay-m-${r.id}`}>Montant encaissé (F)</label><input id={`pay-m-${r.id}`} type="number" min="1" max={r.reste_a_payer} inputMode="numeric" value={montant} onChange={e=>{setMontant(e.target.value);setMsg(null);}} placeholder={`max ${fmt(r.reste_a_payer)}`}/></div>
+                <div className="field" style={{margin:0}}><label htmlFor={`pay-month-${r.id}`}>Mois d'encaissement</label><select id={`pay-month-${r.id}`} value={moisPaiement} onChange={e=>setMoisPaiement(Number(e.target.value))}>{MOIS.slice(1).map((m,i)=><option key={i+1} value={i+1}>{m}</option>)}</select></div>
               </div>
+              <div className="field" style={{marginTop:10}}><label htmlFor={`pay-n-${r.id}`}>Note (facultatif)</label><input id={`pay-n-${r.id}`} value={note} onChange={e=>setNote(e.target.value)} placeholder="ex. règlement à l'AG"/></div>
               <div className="form-row" style={{marginTop:10}}>
-                <button className="btn btn-primary" disabled={enCours} onClick={()=>enregistrer(r,1)}><Icon n="check" size="sm"/>{enCours?'Enregistrement…':'Enregistrer le paiement'}</button>
-                <button className="btn btn-secondary" disabled={enCours||!(r.montant_rembourse>0)} onClick={()=>enregistrer(r,-1)} title="Retire ce montant de ce qui a été versé">Corriger (retirer)</button>
+                <button className="btn btn-primary" disabled={enCours||!montant||Number(montant)<=0||Number(montant)>Number(r.reste_a_payer||0)} onClick={()=>enregistrer(r)}><Icon n="check" size="sm"/>{enCours?'Enregistrement…':'Enregistrer le paiement'}</button>
               </div>
               {msg&&<div style={{marginTop:10}}><Alert type={msg.type}>{msg.t}</Alert></div>}
+              {(data.paiementsReports||[]).filter(p=>p.report_id===r.id&&p.type_operation==='paiement').length>0&&<div style={{marginTop:14}}><div className="row-title">Historique des paiements</div>{(data.paiementsReports||[]).filter(p=>p.report_id===r.id&&p.type_operation==='paiement').map(p=>{const annule=(data.paiementsReports||[]).some(a=>a.type_operation==='annulation'&&a.paiement_origine_id===p.id);return <div key={p.id} className="row" style={{padding:'8px 0'}}><div className="row-main"><div className="row-title">{fmt(p.montant)} F · {MOIS_COURT[p.mois]} {p.annee}</div><div className="row-sub">{p.created_at?new Date(p.created_at).toLocaleDateString('fr-FR'):''} · {p.created_by_nom||'Bureau'}{p.note?' · '+p.note:''}</div></div><div className="row-right">{annule?<Chip>Annulé</Chip>:<button className="btn btn-secondary" disabled={enCours} onClick={()=>annulerPaiement(p)}>Annuler</button>}</div></div>})}</div>}
               {r.notes&&<div style={{marginTop:10,fontSize:12.5,color:'var(--muted)',whiteSpace:'pre-line'}}>{r.notes}</div>}
             </div>)}
           </React.Fragment>
@@ -1722,7 +1744,7 @@ function TabReception({data={}}){
 }
 
 // ─── COMMUNIQUÉ ───────────────────────────────────────────────────────────────
-function TabCommunique({data={},onSaved}){
+function TabCommunique({data={},role,onSaved}){
   const {reunions=[]}=data;
   const moisInit=Math.min(prochaineAG(reunions),12);
   const dateDB=(m)=>{const r=reunions.find(x=>x.mois===m);return r&&r.date_reunion?String(r.date_reunion).slice(0,10):'';};
@@ -1740,15 +1762,23 @@ function TabCommunique({data={},onSaved}){
 
   // Enregistre la date de l'AG : une fois passée, tontine du rang + réception passent automatiquement à « Reçu / Tenu »
   const saveDate=async()=>{
-    if(!date){setSaveMsg('');return;}
-    if(date===dateDB(mois)){setSaveMsg('📌 Date de l\'AG déjà enregistrée');return;}
+    const dateChangee=!!date&&date!==dateDB(mois);
+    const lieuChange=role==='Secrétaire général'&&lieu!==lieuDe(data,mois);
+    if(!dateChangee&&!lieuChange){
+      setSaveMsg(date?'📌 Date et lieu déjà enregistrés':'');
+      return;
+    }
     try{
-      await supaFetch(`/rest/v1/reunions?annee=eq.${ANNEE}&mois=eq.${mois}`,{method:'PATCH',body:JSON.stringify({date_reunion:date})});
-      if(lieu&&lieu!==lieuDe(data,mois)){await supaFetch(`/rest/v1/calendrier_reception?annee=eq.${ANNEE}&mois=eq.${mois}`,{method:'PATCH',body:JSON.stringify({lieu})}).catch(()=>{});}
-      setSaveMsg(`✅ Date de l'AG ${MOIS[mois]} enregistrée (${formatDate(date)}). Mise à jour automatique après cette date.`);
-      onSaved&&onSaved();
-    }catch(e){setSaveMsg('⚠️ Date non enregistrée : '+e.message);}
-  };
+      await supaFetch('/rest/v1/rpc/modifier_ag_fabama',{method:'POST',body:JSON.stringify({
+        p_annee:ANNEE,p_mois:mois,p_date_reunion:dateChangee?date:null,
+        p_lieu:lieuChange?lieu:null,p_modifier_lieu:lieuChange
+      })});
+      setSaveMsg(dateChangee
+        ?`✅ Date de l'AG ${MOIS[mois]} enregistrée (${formatDate(date)}).${lieuChange?' Lieu mis à jour.':''} Mise à jour automatique après cette date.`
+        :'✅ Lieu de réception mis à jour.');
+      onSaved&&await onSaved();
+    }catch(e){setSaveMsg('⚠️ Modification non enregistrée : '+(e&&e.message||e));}
+  };;
 
 
   const formatDate=(d)=>{
@@ -1818,7 +1848,7 @@ Secrétaire Général`;
           <div className="field"><label htmlFor="cq-hote">Famille hôte</label><input id="cq-hote" list="cq-familles" value={hote} onChange={e=>setHote(e.target.value)} placeholder="Nom de la famille"/><datalist id="cq-familles">{[...new Set([...(data.membres||[]).filter(m=>String(m.statut||'actif')==='actif').map(m=>m.nom),...(data.calendrier||[]).map(c=>c.famille_nom).filter(Boolean)])].map(n=><option key={n} value={n}/>)}</datalist></div>
           <div className="field"><label htmlFor="cq-heure">Heure</label><input id="cq-heure" value={heure} onChange={e=>setHeure(e.target.value)} placeholder="16h00"/></div>
         </div>
-        <div className="field"><label htmlFor="cq-lieu">Lieu</label><input id="cq-lieu" value={lieu} onChange={e=>setLieu(e.target.value)} placeholder="Quartier, adresse"/></div>
+        <div className="field"><label htmlFor="cq-lieu">Lieu {role!=='Secrétaire général'&&<span className="note">(modifiable par le Secrétaire général)</span>}</label><input id="cq-lieu" value={lieu} disabled={role!=='Secrétaire général'} onChange={e=>setLieu(e.target.value)} placeholder="Quartier, adresse"/></div>
         <div className="field" style={{marginBottom:18}}><label htmlFor="cq-rep">Repères / itinéraire</label><input id="cq-rep" value={reperes} onChange={e=>setReperes(e.target.value)} placeholder="Comment trouver le lieu"/></div>
         <button className="btn btn-primary btn-block" onClick={generate}><Icon n="megaphone" size="sm"/>Enregistrer la date et générer</button>
         {saveMsg&&<div style={{marginTop:12,marginBottom:-12}}><Alert type={saveMsg.startsWith('⚠️')?'warn':'success'}>{saveMsg.replace(/^(✅|⚠️|📌)\s*/,'')}</Alert></div>}
@@ -1852,7 +1882,7 @@ const moisRetardPret=(p)=>moisEntames(echeancePret(p),aujourdhui());
 const moisPenalite=(p)=>{const t=aujourdhui(),f=finPenalite(p);return moisEntames(echeancePret(p),t<f?t:f);};
 const detailPret=(p)=>{
   const statut=statutPret(p),retard=statut==='retard'?moisRetardPret(p):0;
-  const solde=Math.max(0,(p.capital||0)-(p.montant_rembourse||0)),penalite=statut==='retard'?Math.round(solde*0.10*moisPenalite(p)):0;
+  const solde=statut==='annule'?0:Math.max(0,(p.capital||0)-(p.montant_rembourse||0)),penalite=statut==='retard'?Math.round(solde*0.10*moisPenalite(p)):0;
   return {statut,retard,solde,penalite,total_du:solde+penalite};
 };
 const dateJour=(iso)=>iso?new Date(String(iso).slice(0,10)+'T00:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'}):'';
@@ -1931,7 +1961,7 @@ const construirePDFSituations=(jsPDF,logo,data,liste)=>{
     titre('Prêts');
     if(sit.prets.length){
       table({head:[['Crédit','Emprunté','Échéance','Capital','Remboursé','Pénalité','Reste dû','Statut']],
-        body:sit.prets.map(p=>[p.type_credit,MOIS[p.mois_emprunt]||'',MOIS[p.mois_limite]||'',pdfF(p.capital),pdfF(p.montant_rembourse||0),p.penalite?pdfF(p.penalite):'',pdfF(p.total_du),p.statut==='solde'?'Soldé':p.statut==='retard'?'En retard':'En cours']),
+        body:sit.prets.map(p=>[p.type_credit,MOIS[p.mois_emprunt]||'',MOIS[p.mois_limite]||'',pdfF(p.capital),pdfF(p.montant_rembourse||0),p.penalite?pdfF(p.penalite):'',pdfF(p.total_du),p.statut==='annule'?'Annulé':p.statut==='solde'?'Soldé':p.statut==='retard'?'En retard':'En cours']),
         columnStyles:{3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right'}}});
       if(sit.prets.some(p=>p.penalite)){y-=3;doc.setFont('helvetica','italic').setFontSize(7.5).setTextColor(90).text('Pénalités : 10 % du solde par mois de retard. Prêt de janvier à août : dès 2 mois après le prêt, jusqu\'au 30 septembre. Prêt de septembre à décembre : dès 1 mois après, jusqu\'à la cassation.',M,y);y+=6;}
     }else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun prêt en '+ANNEE+'.',M,y+3);y+=9;}
@@ -1984,8 +2014,8 @@ const construirePDFGeneral=(jsPDF,logo,data)=>{
     columnStyles:{0:{cellWidth:9,halign:'center'},2:R,3:R,4:R,5:R,6:R,7:R,8:R,9:{...R,fontStyle:'bold'}}});
   // 2) Une section par AG : tous les membres, toutes les colonnes
   const bils=calcBilans(data);
-  for(let mois=1;mois<=12;mois++){
-    const rows=cots.filter(c=>c.mois===mois);if(!rows.length)continue;
+  for(const mois of moisAvecActivite(data)){
+    const rows=cots.filter(c=>Number(c.mois)===mois);
     const bil=bils.find(b=>b.mois===mois);
     const reu=(data.reunions||[]).find(r=>r.mois===mois);
     doc.addPage();
@@ -2466,7 +2496,7 @@ function App(){
   const [membre,setMembre]=useState(null);      // données personnelles du membre connecté
   const [loginMsg,setLoginMsg]=useState('');
   const [activeTab,setActiveTab]=useState('dashboard');
-  const [data,setData]=useState({membres:[],reunions:[],tontine:[],prets:[],cotisations:[],reports:[],calendrier:[],synthese:[]});
+  const [data,setData]=useState({membres:[],reunions:[],tontine:[],prets:[],cotisations:[],reports:[],paiementsReports:[],calendrier:[],synthese:[]});
   const [loading,setLoading]=useState(true);
   const [offline,setOffline]=useState(!navigator.onLine);
   const [perime,setPerime]=useState(null); // date du dernier chargement réussi quand l'écran montre une copie locale
@@ -2488,7 +2518,7 @@ function App(){
     if(!silent)setLoading(true); // rafraîchissement discret après un enregistrement : l'écran reste affiché
     try{
       await chargerExercice();
-      const [m,r,t,p,cots,rep,cal]=await Promise.all([
+      const [m,r,t,p,cots,rep,cal,payments]=await Promise.all([
         supaFetch('/rest/v1/membres?select=*&order=nom.asc').catch(()=>null),
         supaFetch('/rest/v1/reunions?select=*&annee=eq.'+ANNEE+'&order=mois.asc').catch(()=>null),
         supaFetch('/rest/v1/tontine?select=*&annee=eq.'+ANNEE+'&order=rang.asc').catch(()=>null),
@@ -2496,19 +2526,21 @@ function App(){
         supaFetch('/rest/v1/cotisations?select=mois,inscription,secours,timbres,epargne,loto,tontine_versee,remboursement,interets,emprunt,aide,frais_collation,total,membres(nom)&annee=eq.'+ANNEE+'&order=mois.asc').catch(()=>null),
         supaFetch('/rest/v1/reports_impayes?select=*').catch(()=>null),
         supaFetch('/rest/v1/calendrier_reception?select=*&annee=eq.'+ANNEE+'&order=mois.asc').catch(()=>null),
+        supaFetch('/rest/v1/paiements_reports?select=*&order=created_at.desc').catch(()=>null),
       ]);
       // Normaliser cotisations : ajouter membre_nom depuis le join
       const cotsNorm=(cots||[]).map(c=>({...c,membre_nom:c.membres?.nom||''}));
       // get role
       const bureau=await supaFetch(`/rest/v1/bureau?select=role&id=eq.${_userId}`).catch(()=>[]);
       setRole(bureau?.[0]?.role||'membre');
-      const fresh={membres:m||[],reunions:r||[],tontine:t||[],prets:p||[],cotisations:cotsNorm,reports:rep||[],calendrier:cal||[],synthese:[],_maj:new Date().toISOString(),_charge:{prets:Array.isArray(p),reports:Array.isArray(rep)}};
+      const fresh={membres:m||[],reunions:r||[],tontine:t||[],prets:p||[],cotisations:cotsNorm,reports:rep||[],paiementsReports:payments||[],calendrier:cal||[],synthese:[],_maj:new Date().toISOString(),_charge:{prets:Array.isArray(p),reports:Array.isArray(rep),paiementsReports:Array.isArray(payments)}};
       // Repli hors ligne : dernier chargement réussi, gardé sur l'appareil du membre connecté (effacé à la déconnexion)
-      const ok=[m,r,t,p,cots,cal].every(x=>Array.isArray(x));
+      const ok=[m,r,t,p,cots,rep,cal,payments].every(x=>Array.isArray(x));
       if(ok){try{localStorage.setItem(cacheKey(),JSON.stringify(fresh))}catch(e){}majDatesAG(fresh.reunions);setData(fresh);setPerime(null);}
       else{let c=null;try{c=JSON.parse(localStorage.getItem(cacheKey())||'null')}catch(e){}majDatesAG((c||fresh).reunions);setData(c||fresh);setPerime(c?(c._maj||'inconnue'):'aucune');}
-    }catch(e){console.error(e)}
-    setLoading(false);
+      return ok;
+    }catch(e){console.error(e);return false}
+    finally{setLoading(false)}
   };
 
   // Espace membre : uniquement les lignes que la base (RLS) autorise pour ce compte
@@ -2614,7 +2646,7 @@ function App(){
           {activeTab==='synthese'&&<TabSynthese data={data}/>}
           {activeTab==='reports'&&<TabReports data={data} role={role} onSaved={()=>loadData(auth,{silent:true})}/>}
           {activeTab==='reception'&&<TabReception data={data}/>}
-          {activeTab==='communique'&&!enArchive()&&<TabCommunique data={data} onSaved={()=>loadData(auth,{silent:true})}/>}
+          {activeTab==='communique'&&!enArchive()&&<TabCommunique data={data} role={role} onSaved={()=>loadData(auth,{silent:true})}/>}
         </>
       )}
       </main>
