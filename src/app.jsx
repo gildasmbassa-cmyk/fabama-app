@@ -184,23 +184,24 @@ const calcSynthese=(data={})=>{
     .sort((a,b)=>a.membre.localeCompare(b.membre));
 };
 const moisAvecActivite=(data={})=>{
-  const {cotisations=[],tontine=[],reunions=[]}=data;
+  const {cotisations=[],tontine=[],reunions=[],remboursementsPrets=[]}=data;
   return Array.from({length:12},(_,i)=>i+1).filter(m=>{
     const cs=cotisations.filter(c=>Number(c.mois)===m);
     const r=reunions.find(x=>Number(x.mois)===m);
     const t=tontine.find(x=>Number(x.rang)===m&&x.statut==='Reçu');
-    return cs.length>0||!!t||!!(r&&(r.date_reunion||Number(r.recettes_diverses)||Number(r.depenses_diverses)));
+    return cs.length>0||remboursementsPrets.some(x=>Number(x.mois)===m&&!x.annule_le)||!!t||!!(r&&(r.date_reunion||Number(r.recettes_diverses)||Number(r.depenses_diverses)));
   });
 };
 const calcBilans=(data={})=>{
-  const {cotisations=[],tontine=[],reunions=[]}=data;
+  const {cotisations=[],tontine=[],reunions=[],remboursementsPrets=[]}=data;
   const out=[];
   for(const m of moisAvecActivite(data)){
     const cs=cotisations.filter(c=>Number(c.mois)===m);
     const sum=k=>cs.reduce((s,c)=>s+Number(c[k]||0),0);
     const t=tontine.find(x=>Number(x.rang)===m&&x.statut==='Reçu');
     const r=reunions.find(x=>Number(x.mois)===m);
-    const e=sum('total')+Number(r?.recettes_diverses||0);
+    const rembs=remboursementsPrets.filter(x=>Number(x.mois)===m&&!x.annule_le);
+    const e=sum('total')+rembs.reduce((a,x)=>a+Number(x.capital_rembourse||0)+Number(x.interets||0),0)+Number(r?.recettes_diverses||0);
     const so=sum('emprunt')+sum('aide')+sum('frais_collation')+(t?Number(t.pot||120000):0)+Number(r?.depenses_diverses||0);
     out.push({mois:m,date:r?.date_reunion||'',entrees:e,sorties:so,solde:e-so,beneficiaire:t?.beneficiaire_nom||''});
   }
@@ -1545,9 +1546,10 @@ function TabDetailAG({data,onSaved}){
   const reuMois=(data.reunions||[]).find(z=>z.mois===moisSel)||{};
   const tontineMois=(data.tontine||[]).find(z=>Number(z.rang)===moisSel&&z.statut==='Reçu');
   const recDivMois=Number(reuMois.recettes_diverses)||0,depDivMois=Number(reuMois.depenses_diverses)||0;
-  const entreesMois=cotsMonth.reduce((s,c)=>s+Number(c.total||0),0)+recDivMois;
+  const rembsMois=(data.remboursementsPrets||[]).filter(x=>Number(x.mois)===moisSel&&!x.annule_le);
+  const entreesMois=cotsMonth.reduce((s,c)=>s+Number(c.total||0),0)+rembsMois.reduce((s,x)=>s+Number(x.capital_rembourse||0)+Number(x.interets||0),0)+recDivMois;
   const sortiesMois=cotsMonth.reduce((s,c)=>s+Number(c.emprunt||0)+Number(c.aide||0)+Number(c.frais_collation||0),0)+(tontineMois?Number(tontineMois.pot||120000):0)+depDivMois;
-  const moisAvecMouvement=cotsMonth.length>0||!!tontineMois||!!(reuMois.date_reunion||recDivMois||depDivMois);
+  const moisAvecMouvement=cotsMonth.length>0||rembsMois.length>0||!!tontineMois||!!(reuMois.date_reunion||recDivMois||depDivMois);
 
   const passerEnSaisie=()=>{
     const loaded=MEMBRES_LISTE.map(nom=>{
