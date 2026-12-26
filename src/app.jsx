@@ -1638,19 +1638,29 @@ function TabReports({data={},role,onSaved}){
   const [note,setNote]=useState('');
   const [enCours,setEnCours]=useState(false);
   const [msg,setMsg]=useState(null);
+  const [moisPaiement,setMoisPaiement]=useState(()=>new Date().getMonth()+1);
   const ouvrir=(id)=>{setOuvert(ouvert===id?null:id);setMontant('');setNote('');setMsg(null);};
   const enregistrer=async(r,signe)=>{
     const v=Math.round(Number(montant)||0);
     if(v<=0){setMsg({type:'warn',t:'Saisis un montant.'});return;}
     setEnCours(true);setMsg(null);
     try{
-      const x=await supaFetch('/rest/v1/rpc/payer_report',{method:'POST',body:JSON.stringify({p_id:r.id,p_montant:signe*v,p_note:note||null})});
+      const x=await supaFetch('/rest/v1/rpc/payer_report',{method:'POST',body:JSON.stringify({p_id:r.id,p_montant:v,p_annee:ANNEE,p_mois:moisPaiement,p_note:note||null})});
       setMsg({type:'success',t:`${signe>0?'Paiement':'Correction'} enregistré${signe>0?'':'e'}. Reste à payer : ${fmt(x&&x.reste)} F.`});
       setMontant('');setNote('');onSaved&&onSaved();
     }catch(e){setMsg({type:'danger',t:'Non enregistré : '+(e&&e.message||e)});}
     setEnCours(false);
   };
-  if(!reports.length)return <div className="tab-content"><Empty icon="check" title="Aucun impayé" text="Tous les reports des années précédentes sont apurés."/></div>;
+  const annulerPaiement=async(p)=>{
+    if(!confirm(`Annuler le paiement de ${fmt(p.montant)} F du ${fmtDateFR(p.created_at)} ? La caisse et le dossier d'impayé seront corrigés ensemble.`))return;
+    setEnCours(true);setMsg(null);
+    try{
+      const x=await supaFetch('/rest/v1/rpc/annuler_paiement_report',{method:'POST',body:JSON.stringify({p_paiement_id:p.id,p_note:'Annulation demandée depuis FABAMA'})});
+      setMsg({type:'success',t:`Paiement annulé. Reste à payer : ${fmt(x&&x.reste)} F.`});onSaved&&onSaved();
+    }catch(e){setMsg({type:'danger',t:'Annulation refusée : '+(e&&e.message||e)});}
+    setEnCours(false);
+  };
+  if(!reports.length&&!soldes.length)return <div className="tab-content"><Empty icon="check" title="Aucun impayé" text="Tous les reports des années précédentes sont apurés."/></div>;
   return(
     <div className="tab-content">
       <div className="band danger">
@@ -1661,7 +1671,7 @@ function TabReports({data={},role,onSaved}){
           <div><div className="l">Dossiers</div><div className="n">{reports.length}</div></div>
         </div>
       </div>
-      {peutPayer&&<p className="intro">Touche un impayé pour enregistrer un paiement. L’argent encaissé en AG se saisit aussi dans la Saisie AG (colonne Rembours.), pour que la caisse le compte.</p>}
+      {peutPayer&&<p className="intro">Enregistre ici chaque règlement : il sera automatiquement ajouté aux remboursements de la caisse du mois choisi. Ne le ressaisis pas dans la Saisie AG.</p>}
       <div className="list">
         {[...reports,...soldes].map((r,i)=>(
           <React.Fragment key={r.id||i}>
@@ -1677,14 +1687,15 @@ function TabReports({data={},role,onSaved}){
           {peutPayer&&ouvert===r.id&&(
             <div style={{padding:'12px 14px',borderBottom:'1px solid var(--line2)',background:'var(--line2)'}}>
               <div className="form-row">
-                <div className="field" style={{margin:0}}><label htmlFor={`pay-m-${r.id}`}>Montant (F)</label><input id={`pay-m-${r.id}`} type="number" min="1" inputMode="numeric" value={montant} onChange={e=>setMontant(e.target.value)} placeholder={`max ${fmt(r.reste_a_payer)}`}/></div>
-                <div className="field" style={{margin:0}}><label htmlFor={`pay-n-${r.id}`}>Note (facultatif)</label><input id={`pay-n-${r.id}`} value={note} onChange={e=>setNote(e.target.value)} placeholder="ex. AG de janvier"/></div>
+                <div className="field" style={{margin:0}}><label htmlFor={`pay-m-${r.id}`}>Montant encaissé (F)</label><input id={`pay-m-${r.id}`} type="number" min="1" max={r.reste_a_payer} inputMode="numeric" value={montant} onChange={e=>setMontant(e.target.value)} placeholder={`max ${fmt(r.reste_a_payer)}`}/></div>
+                <div className="field" style={{margin:0}}><label htmlFor={`pay-month-${r.id}`}>Mois d'encaissement</label><select id={`pay-month-${r.id}`} value={moisPaiement} onChange={e=>setMoisPaiement(Number(e.target.value))}>{MOIS.slice(1).map((m,i)=><option key={i+1} value={i+1}>{m}</option>)}</select></div>
               </div>
+              <div className="field" style={{marginTop:10}}><label htmlFor={`pay-n-${r.id}`}>Note (facultatif)</label><input id={`pay-n-${r.id}`} value={note} onChange={e=>setNote(e.target.value)} placeholder="ex. règlement à l'AG"/></div>
               <div className="form-row" style={{marginTop:10}}>
                 <button className="btn btn-primary" disabled={enCours} onClick={()=>enregistrer(r,1)}><Icon n="check" size="sm"/>{enCours?'Enregistrement…':'Enregistrer le paiement'}</button>
-                <button className="btn btn-secondary" disabled={enCours||!(r.montant_rembourse>0)} onClick={()=>enregistrer(r,-1)} title="Retire ce montant de ce qui a été versé">Corriger (retirer)</button>
               </div>
               {msg&&<div style={{marginTop:10}}><Alert type={msg.type}>{msg.t}</Alert></div>}
+              {(data.paiementsReports||[]).filter(p=>p.report_id===r.id&&p.type_operation==='paiement').length>0&&<div style={{marginTop:14}}><div className="row-title">Historique des paiements</div>{(data.paiementsReports||[]).filter(p=>p.report_id===r.id&&p.type_operation==='paiement').map(p=>{const annule=(data.paiementsReports||[]).some(a=>a.type_operation==='annulation'&&a.paiement_origine_id===p.id);return <div key={p.id} className="row" style={{padding:'8px 0'}}><div className="row-main"><div className="row-title">{fmt(p.montant)} F · {MOIS_COURT[p.mois]} {p.annee}</div><div className="row-sub">{p.created_at?new Date(p.created_at).toLocaleDateString('fr-FR'):''} · {p.created_by_nom||'Bureau'}{p.note?' · '+p.note:''}</div></div><div className="row-right">{annule?<Chip>Annulé</Chip>:<button className="btn btn-secondary" disabled={enCours} onClick={()=>annulerPaiement(p)}>Annuler</button>}</div></div>})}</div>}
               {r.notes&&<div style={{marginTop:10,fontSize:12.5,color:'var(--muted)',whiteSpace:'pre-line'}}>{r.notes}</div>}
             </div>)}
           </React.Fragment>
@@ -2501,7 +2512,7 @@ function App(){
     if(!silent)setLoading(true); // rafraîchissement discret après un enregistrement : l'écran reste affiché
     try{
       await chargerExercice();
-      const [m,r,t,p,cots,rep,cal]=await Promise.all([
+      const [m,r,t,p,cots,rep,cal,payments]=await Promise.all([
         supaFetch('/rest/v1/membres?select=*&order=nom.asc').catch(()=>null),
         supaFetch('/rest/v1/reunions?select=*&annee=eq.'+ANNEE+'&order=mois.asc').catch(()=>null),
         supaFetch('/rest/v1/tontine?select=*&annee=eq.'+ANNEE+'&order=rang.asc').catch(()=>null),
@@ -2509,13 +2520,14 @@ function App(){
         supaFetch('/rest/v1/cotisations?select=mois,inscription,secours,timbres,epargne,loto,tontine_versee,remboursement,interets,emprunt,aide,frais_collation,total,membres(nom)&annee=eq.'+ANNEE+'&order=mois.asc').catch(()=>null),
         supaFetch('/rest/v1/reports_impayes?select=*').catch(()=>null),
         supaFetch('/rest/v1/calendrier_reception?select=*&annee=eq.'+ANNEE+'&order=mois.asc').catch(()=>null),
+        supaFetch('/rest/v1/paiements_reports?select=*&order=created_at.desc').catch(()=>null),
       ]);
       // Normaliser cotisations : ajouter membre_nom depuis le join
       const cotsNorm=(cots||[]).map(c=>({...c,membre_nom:c.membres?.nom||''}));
       // get role
       const bureau=await supaFetch(`/rest/v1/bureau?select=role&id=eq.${_userId}`).catch(()=>[]);
       setRole(bureau?.[0]?.role||'membre');
-      const fresh={membres:m||[],reunions:r||[],tontine:t||[],prets:p||[],cotisations:cotsNorm,reports:rep||[],calendrier:cal||[],synthese:[],_maj:new Date().toISOString(),_charge:{prets:Array.isArray(p),reports:Array.isArray(rep)}};
+      const fresh={membres:m||[],reunions:r||[],tontine:t||[],prets:p||[],cotisations:cotsNorm,reports:rep||[],paiementsReports:payments||[],calendrier:cal||[],synthese:[],_maj:new Date().toISOString(),_charge:{prets:Array.isArray(p),reports:Array.isArray(rep),paiementsReports:Array.isArray(payments)}};
       // Repli hors ligne : dernier chargement réussi, gardé sur l'appareil du membre connecté (effacé à la déconnexion)
       const ok=[m,r,t,p,cots,cal].every(x=>Array.isArray(x));
       if(ok){try{localStorage.setItem(cacheKey(),JSON.stringify(fresh))}catch(e){}majDatesAG(fresh.reunions);setData(fresh);setPerime(null);}
