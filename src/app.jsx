@@ -1640,13 +1640,13 @@ function TabReports({data={},role,onSaved}){
   const [msg,setMsg]=useState(null);
   const [moisPaiement,setMoisPaiement]=useState(()=>new Date().getMonth()+1);
   const ouvrir=(id)=>{setOuvert(ouvert===id?null:id);setMontant('');setNote('');setMsg(null);};
-  const enregistrer=async(r,signe)=>{
+  const enregistrer=async(r)=>{
     const v=Math.round(Number(montant)||0);
     if(v<=0){setMsg({type:'warn',t:'Saisis un montant.'});return;}
     setEnCours(true);setMsg(null);
     try{
       const x=await supaFetch('/rest/v1/rpc/payer_report',{method:'POST',body:JSON.stringify({p_id:r.id,p_montant:v,p_annee:ANNEE,p_mois:moisPaiement,p_note:note||null})});
-      setMsg({type:'success',t:`${signe>0?'Paiement':'Correction'} enregistré${signe>0?'':'e'}. Reste à payer : ${fmt(x&&x.reste)} F.`});
+      setMsg({type:'success',t:`Paiement enregistré. Reste à payer : ${fmt(x&&x.reste)} F.`});
       setMontant('');setNote('');onSaved&&onSaved();
     }catch(e){setMsg({type:'danger',t:'Non enregistré : '+(e&&e.message||e)});}
     setEnCours(false);
@@ -1692,7 +1692,7 @@ function TabReports({data={},role,onSaved}){
               </div>
               <div className="field" style={{marginTop:10}}><label htmlFor={`pay-n-${r.id}`}>Note (facultatif)</label><input id={`pay-n-${r.id}`} value={note} onChange={e=>setNote(e.target.value)} placeholder="ex. règlement à l'AG"/></div>
               <div className="form-row" style={{marginTop:10}}>
-                <button className="btn btn-primary" disabled={enCours} onClick={()=>enregistrer(r,1)}><Icon n="check" size="sm"/>{enCours?'Enregistrement…':'Enregistrer le paiement'}</button>
+                <button className="btn btn-primary" disabled={enCours} onClick={()=>enregistrer(r)}><Icon n="check" size="sm"/>{enCours?'Enregistrement…':'Enregistrer le paiement'}</button>
               </div>
               {msg&&<div style={{marginTop:10}}><Alert type={msg.type}>{msg.t}</Alert></div>}
               {(data.paiementsReports||[]).filter(p=>p.report_id===r.id&&p.type_operation==='paiement').length>0&&<div style={{marginTop:14}}><div className="row-title">Historique des paiements</div>{(data.paiementsReports||[]).filter(p=>p.report_id===r.id&&p.type_operation==='paiement').map(p=>{const annule=(data.paiementsReports||[]).some(a=>a.type_operation==='annulation'&&a.paiement_origine_id===p.id);return <div key={p.id} className="row" style={{padding:'8px 0'}}><div className="row-main"><div className="row-title">{fmt(p.montant)} F · {MOIS_COURT[p.mois]} {p.annee}</div><div className="row-sub">{p.created_at?new Date(p.created_at).toLocaleDateString('fr-FR'):''} · {p.created_by_nom||'Bureau'}{p.note?' · '+p.note:''}</div></div><div className="row-right">{annule?<Chip>Annulé</Chip>:<button className="btn btn-secondary" disabled={enCours} onClick={()=>annulerPaiement(p)}>Annuler</button>}</div></div>})}</div>}
