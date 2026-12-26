@@ -1377,7 +1377,7 @@ function TabReunions({data}){
           <div><div className="l">Sorties</div><div className="n down">−{fmt(total_s)} F</div></div>
         </div>
       </div>
-      <p className="intro">Sorties = capital prêté + aides + tontine versée + kola.</p>
+      <p className="intro">Sorties = crédits accordés + aides + collation + tontine versée + dépenses diverses.</p>
       <div className="list">
         {MOIS.slice(1).map((m,i)=>{
           const r=liste.find(x=>x.mois===i+1);
@@ -1507,7 +1507,7 @@ function TabDetailAG({data,onSaved}){
           :<>
             <div className="stats">
               <Stat label="Entrées" value={fmt(entreesMois)} unit="F" tone="brand" icon="up"/>
-              <Stat label={depDivMois?'Emprunts, aides, divers':'Emprunts + aides'} value={fmt(sortiesMois)} unit="F" tone="danger" icon="dn"/>
+              <Stat label="Sorties de caisse" value={fmt(sortiesMois)} unit="F" tone="danger" icon="dn"/>
             </div>
             {(recDivMois>0||depDivMois>0)&&<div className="list" style={{marginBottom:12}}>
               {recDivMois>0&&<div className="row"><div className="row-main"><div className="row-title">{reuMois.libelle_recettes||'Recettes diverses'}</div><div className="row-sub">Entrée hors cotisations</div></div><Amt v={recDivMois} tone="pos"/></div>}
