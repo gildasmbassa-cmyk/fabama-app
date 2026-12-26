@@ -705,7 +705,6 @@ function Login({onLogin,message}){
   const [espace,setEspace]=useState(null);   // choix sur l'écran d'accueil
   const [etape,setEtape]=useState('choix');  // 'choix' | 'membre' | 'bureau' | 'nouveau' (1re connexion)
   const [code,setCode]=useState('');
-  const [noms,setNoms]=useState(null);       // membres actifs (nom + ID) pour la liste de connexion
   const [profilTmp,setProfilTmp]=useState(null);
   const [n1,setN1]=useState(''),[n2,setN2]=useState('');
   const [role,setRole]=useState('');
@@ -717,9 +716,6 @@ function Login({onLogin,message}){
   const firstRef=useRef(null);
   useEffect(()=>{setErr(message||'')},[message]);
   useEffect(()=>{if(etape!=='choix'&&firstRef.current)firstRef.current.focus()},[etape,noms]);
-  const chargerNoms=()=>{setNoms(null);supaFetch('/rest/v1/rpc/membres_connexion',{method:'POST',body:'{}'})
-    .then(d=>setNoms(Array.isArray(d)?d:[])).catch(()=>{setNoms([]);setErr('Liste des membres indisponible. Vérifiez votre accès internet puis réessayez.');});};
-  useEffect(()=>{if(etape==='membre'&&!noms)chargerNoms();},[etape]);
 
   const ouvrir=()=>{if(!espace)return;setErr('');setPass('');setShowPass(false);setEtape(espace);};
   const retour=()=>{setErr('');setPass('');setEtape('choix');};
@@ -732,8 +728,7 @@ function Login({onLogin,message}){
     let email;
     if(etape==='membre'){
       const c=normCode(code);
-      if(!c){setErr('Sélectionnez votre nom dans la liste.');return;}
-      if(!/^FBM\d{3}$/.test(c)||!pass){setErr(MSG_IDENTIFIANTS);return;}
+      if(!/^FBM\d{3}$/.test(c)||!pass){setErr('Saisissez un code membre valide et votre mot de passe.');return;}
       email=c.toLowerCase()+'@membres.fabama.cm';
     }else{
       const r=BUREAU_ROLES.find(x=>x.role===role);
@@ -854,15 +849,15 @@ function Login({onLogin,message}){
             </div>
             {etape==='membre'?(
               <div className="lg-field">
-                <label htmlFor="lg-code">Nom du membre</label>
+                <label htmlFor="lg-code">Code membre</label>
                 <div className="lg-input">
                   <Icon n="user" size="sm"/>
-                  <select id="lg-code" ref={firstRef} value={code} onChange={e=>setCode(e.target.value)} disabled={!noms} autoComplete="username">
-                    <option value="">{noms?'Sélectionnez votre nom':'Chargement de la liste…'}</option>
-                    {(noms||[]).map(m=><option key={m.code} value={m.code}>{m.nom}</option>)}
-                  </select>
+                  <input id="lg-code" ref={firstRef} type="text" value={code}
+                    onChange={e=>setCode(e.target.value.toUpperCase())}
+                    placeholder="Ex. FBM001" autoComplete="username" maxLength={6}
+                    inputMode="text" spellCheck={false}/>
                 </div>
-                {noms&&noms.length===0&&<button type="button" className="lg-back" style={{margin:'6px 0 0'}} onClick={()=>{setErr('');chargerNoms();}}>Recharger la liste</button>}
+                <p className="lg-help">Saisissez le code qui vous a été communiqué par le Bureau.</p>
               </div>
             ):(
               <div className="lg-field">
