@@ -163,7 +163,7 @@ const calcBilans=(data={})=>{
     const t=tontine.find(x=>Number(x.rang)===m&&x.statut==='Reçu');
     const r=reunions.find(x=>Number(x.mois)===m);
     const e=sum('total')+Number(r?.recettes_diverses||0);
-    const so=sum('emprunt')+sum('aide')+sum('frais_collation')+(t?Number(t.pot||120000):0)+Number(r?.depenses_diverses||0);
+    const so=sum('emprunt')+sum('aide')+(t?Number(t.pot||120000):0)+Number(r?.depenses_diverses||0);
     out.push({mois:m,date:r?.date_reunion||'',entrees:e,sorties:so,solde:e-so,beneficiaire:t?.beneficiaire_nom||''});
   }
   return out;
@@ -1377,7 +1377,7 @@ function TabReunions({data}){
           <div><div className="l">Sorties</div><div className="n down">−{fmt(total_s)} F</div></div>
         </div>
       </div>
-      <p className="intro">Sorties = crédits accordés + aides + collation + tontine versée + dépenses diverses.</p>
+      <p className="intro">Sorties = crédits accordés + aides + tontine versée + dépenses diverses. La collation collectée est comptée dans les entrées ; les dépenses réellement engagées doivent être saisies séparément.</p>
       <div className="list">
         {MOIS.slice(1).map((m,i)=>{
           const r=liste.find(x=>x.mois===i+1);
@@ -1432,7 +1432,7 @@ function TabDetailAG({data,onSaved}){
   const [rows,setRows]=useState(MEMBRES_LISTE.map(emptyRow));
   const updateRow=(i,field,val)=>{const r=[...rows];r[i]={...r[i],[field]:Number(val)||0};setRows(r);};
   const totalRow=(r)=>(r.epargne||0)+(r.loto||0)+(r.tontine_versee||0)+(r.remboursement||0)+(r.interets||0)+(r.frais_collation||0);
-  const sortiesRow=(r)=>(r.emprunt||0)+(r.aide||0)+(r.frais_collation||0);
+  const sortiesRow=(r)=>(r.emprunt||0)+(r.aide||0);
   const totalEntrees=rows.reduce((s,r)=>s+totalRow(r),0);
   const totalSorties=rows.reduce((s,r)=>s+sortiesRow(r),0);
 
@@ -1474,7 +1474,7 @@ function TabDetailAG({data,onSaved}){
   const tontineMois=(data.tontine||[]).find(z=>Number(z.rang)===moisSel&&z.statut==='Reçu');
   const recDivMois=Number(reuMois.recettes_diverses)||0,depDivMois=Number(reuMois.depenses_diverses)||0;
   const entreesMois=cotsMonth.reduce((s,c)=>s+Number(c.total||0),0)+recDivMois;
-  const sortiesMois=cotsMonth.reduce((s,c)=>s+Number(c.emprunt||0)+Number(c.aide||0)+Number(c.frais_collation||0),0)+(tontineMois?Number(tontineMois.pot||120000):0)+depDivMois;
+  const sortiesMois=cotsMonth.reduce((s,c)=>s+Number(c.emprunt||0)+Number(c.aide||0),0)+(tontineMois?Number(tontineMois.pot||120000):0)+depDivMois;
   const moisAvecMouvement=cotsMonth.length>0||!!tontineMois||!!(reuMois.date_reunion||recDivMois||depDivMois);
 
   const passerEnSaisie=()=>{
