@@ -793,8 +793,8 @@ button.row{cursor:pointer}button.row:active{background:var(--line2)}
 .pdf-apercu-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;background:#fff;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .pdf-apercu-bar b{flex:1;text-align:center;font-size:14px;min-width:120px}
 .pdf-apercu-bar .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:42px;white-space:nowrap}
-.pdf-apercu-view{flex:1;min-height:0;padding:10px}
-.pdf-apercu-view iframe{display:block;width:100%;height:100%;min-height:240px;border:0;border-radius:8px;background:#fff;box-shadow:0 4px 18px rgba(0,0,0,.12)}
+.pdf-apercu-view{flex:1;min-height:0;padding:10px;overflow:auto;display:flex;flex-direction:column;align-items:center;gap:14px;overscroll-behavior:contain}
+.pdf-apercu-page{display:block;max-width:100%;height:auto;background:#fff;border-radius:4px;box-shadow:0 4px 18px rgba(0,0,0,.16)}
 .pdf-apercu-hint{padding:7px 12px;text-align:center;background:#fff;color:var(--muted);font-size:12px;border-top:1px solid var(--line)}
 @media(max-width:600px){
   .pdf-apercu-bar{gap:6px;padding:8px}
