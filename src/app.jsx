@@ -2185,19 +2185,67 @@ function useExportPDF(){
 }
 // ══ PDF — fin ══
 
-// Aperçu du PDF réellement généré : la prévisualisation et le fichier téléchargé
-// utilisent exactement le même Blob, afin d'éviter les écarts entre aperçu et export.
+// Le lecteur PDF natif des WebView Android est inégal. PDF.js affiche chaque page
+// dans un canvas, sans dépendre du lecteur PDF externe du téléphone.
+let _pdfJsP=null;
+const chargerPdfJs=()=>{
+  if(window.pdfjsLib)return Promise.resolve(window.pdfjsLib);
+  if(!_pdfJsP)_pdfJsP=new Promise((resolve,reject)=>{
+    const s=document.createElement('script');
+    s.src='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    s.onload=()=>{if(!window.pdfjsLib){_pdfJsP=null;reject(new Error('Lecteur PDF indisponible.'));return;}
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      resolve(window.pdfjsLib);
+    };
+    s.onerror=()=>{_pdfJsP=null;reject(new Error('Impossible de charger le lecteur PDF. Vérifiez la connexion.'));};
+    document.head.appendChild(s);
+  });
+  return _pdfJsP;
+};
 function ApercuPDF({apercu,onClose}){
+  const pagesRef=useRef(null);
+  const [etat,setEtat]=useState('Chargement du document…');
   const telecharger=()=>{
     const a=document.createElement('a');
     a.href=apercu.url;a.download=apercu.fichier;
     document.body.appendChild(a);a.click();a.remove();
   };
   useEffect(()=>{
+    let actif=true,doc=null;
+    const afficher=async()=>{
+      try{
+        const pdfjs=await chargerPdfJs();
+        if(!actif)return;
+        const response=await fetch(apercu.url);
+        if(!response.ok)throw new Error('Le fichier PDF est inaccessible.');
+        const bytes=await response.arrayBuffer();
+        doc=await pdfjs.getDocument({data:bytes}).promise;
+        if(!actif)return;
+        pagesRef.current.innerHTML='';
+        for(let n=1;n<=doc.numPages;n++){
+          if(!actif)return;
+          const page=await doc.getPage(n);
+          const zone=pagesRef.current;
+          const largeur=Math.max(280,Math.min(zone.clientWidth-16,1100));
+          const base=page.getViewport({scale:1});
+          const viewport=page.getViewport({scale:largeur/base.width});
+          const canvas=document.createElement('canvas');
+          canvas.className='pdf-apercu-page';
+          canvas.width=Math.ceil(viewport.width*window.devicePixelRatio);
+          canvas.height=Math.ceil(viewport.height*window.devicePixelRatio);
+          canvas.style.width=viewport.width+'px';
+          canvas.style.height=viewport.height+'px';
+          zone.appendChild(canvas);
+          await page.render({canvasContext:canvas.getContext('2d'),viewport,transform:window.devicePixelRatio===1?null:[window.devicePixelRatio,0,0,window.devicePixelRatio,0,0]}).promise;
+        }
+        if(actif)setEtat(doc.numPages+' page(s) affichée(s).');
+      }catch(e){if(actif)setEtat('Prévisualisation indisponible : '+(e.message||'erreur inconnue')+'. Utilisez Télécharger PDF.');}
+    };
+    afficher();
     const k=e=>{if(e.key==='Escape')onClose();};
     window.addEventListener('keydown',k);
-    return()=>window.removeEventListener('keydown',k);
-  },[onClose]);
+    return()=>{actif=false;window.removeEventListener('keydown',k);if(doc)doc.destroy();};
+  },[apercu.url,onClose]);
   return(
     <div className="pdf-apercu" role="dialog" aria-modal="true" aria-label={apercu.titre}>
       <div className="pdf-apercu-bar">
@@ -2205,10 +2253,8 @@ function ApercuPDF({apercu,onClose}){
         <b>{apercu.titre}</b>
         <button className="btn btn-primary" onClick={telecharger}><Icon n="download" size="sm"/>Télécharger PDF</button>
       </div>
-      <div className="pdf-apercu-view">
-        <iframe src={apercu.url} title={apercu.titre}/>
-      </div>
-      <div className="pdf-apercu-hint">Document A4 prêt à télécharger ou à imprimer.</div>
+      <div className="pdf-apercu-view" ref={pagesRef}/>
+      <div className="pdf-apercu-hint" aria-live="polite">{etat}</div>
     </div>
   );
 }
