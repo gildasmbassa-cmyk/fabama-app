@@ -1525,6 +1525,8 @@ function TabDetailAG({data,onSaved}){
   };
   const [xlEnCours,lancerXL]=useExportExcel();
   const exportXL=()=>lancerXL('ag',data,{mois:moisSel});
+  const [pdfEnCours,lancerPDF,pdfApercu,fermerPDF]=useExportPDF();
+  const exportPDF=()=>lancerPDF(data,[],'Fabama_Rapport_AG_'+MOIS[moisSel]+'_'+ANNEE,false,moisSel);
   const detail=(c)=>CHAMPS_ENTREES.filter(([k])=>c[k]>0).map(([k,l])=>`${l} ${fmt(c[k])}`).join(' · ');
 
   return(
@@ -1534,6 +1536,7 @@ function TabDetailAG({data,onSaved}){
           {MOIS.slice(1).map((m,i)=><option key={i} value={i+1}>AG {m} {ANNEE}</option>)}
         </select>
         <button className="icon-btn" onClick={exportXL} title="Exporter le récapitulatif en Excel" aria-label="Exporter le récapitulatif de l'AG en Excel" disabled={!moisAvecMouvement||xlEnCours}><Icon n="download"/></button>
+        <button className="btn btn-primary btn-sm" onClick={exportPDF} disabled={!moisAvecMouvement||pdfEnCours} title="Prévisualiser le rapport financier PDF de cette AG"><Icon n="file" size="sm"/>{pdfEnCours?'Préparation…':'PDF'}</button>
       </div>
       <div className="segmented full" style={{marginBottom:16}}>
         <button className={mode==='voir'?'on':''} onClick={()=>setMode('voir')}><Icon n="eye" size="sm"/>Consulter</button>
@@ -1619,6 +1622,7 @@ function TabDetailAG({data,onSaved}){
           </div>
         </>
       )}
+      {pdfApercu&&<ApercuPDF apercu={pdfApercu} onClose={fermerPDF}/>}
     </div>
   );
 }
@@ -1944,6 +1948,59 @@ const situationMembre=(d)=>{
 };
 const nomFichier=(nom)=>'Fabama_Situation_Membre_'+String(nom||'Membre').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^A-Za-z0-9]+/g,'_').replace(/^_|_$/g,'')+'_'+ANNEE+'';
 
+// Rapport financier PDF d'une AG mensuelle.
+const construirePDFAg=(jsPDF,logo,data,mois)=>{
+  const doc=new jsPDF({unit:'mm',format:'a4',orientation:'landscape'}),W=297,M=10,V=[46,107,46];
+  const cots=(data.cotisations||[]).filter(c=>Number(c.mois)===Number(mois));
+  const reunion=(data.reunions||[]).find(r=>Number(r.mois)===Number(mois))||{};
+  const tontine=(data.tontine||[]).find(t=>Number(t.rang)===Number(mois)&&t.statut==='Reçu');
+  const recettes=Number(reunion.recettes_diverses)||0,depenses=Number(reunion.depenses_diverses)||0;
+  const entrees=cots.reduce((a,c)=>a+Number(c.total||0),0)+recettes;
+  const sorties=cots.reduce((a,c)=>a+Number(c.emprunt||0)+Number(c.aide||0)+Number(c.frais_collation||0),0)+(tontine?Number(tontine.pot||120000):0)+depenses;
+  const actifs=(data.membres||[]).filter(m=>String(m.statut||'actif')==='actif'),presents=new Set(cots.map(c=>c.membre_nom));
+  const absents=actifs.filter(m=>!presents.has(m.nom)),edite=new Date().toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'});
+  const img=logo?'data:image/png;base64,'+logo:null;
+  if(img){doc.addImage(img,'PNG',M,6,17,17);doc.addImage(img,'PNG',W-M-17,6,17,17);}
+  doc.setFont('helvetica','bold').setFontSize(14).setTextColor(...V).text('FAMILLE BAFIA DE MAROUA (FABAMA)',W/2,12,{align:'center'});
+  doc.setFont('helvetica','normal').setFontSize(8).setTextColor(90).text('Plateforme de Gestion des Membres et des Cotisations',W/2,18,{align:'center'});
+  doc.setFont('helvetica','bold').setFontSize(12).setTextColor(20).text('RAPPORT FINANCIER — AG DE '+String(MOIS[mois]||'').toUpperCase()+' '+ANNEE,W/2,25,{align:'center'});
+  doc.setFont('helvetica','normal').setFontSize(8).setTextColor(90).text((reunion.date_reunion?'Réunion du '+fmtDateFR(reunion.date_reunion)+' · ':'Date non renseignée · ')+'Édité le '+edite,W/2,30,{align:'center'});
+  doc.setDrawColor(...V).setLineWidth(.6).line(M,34,W-M,34);
+  const head={fillColor:V,textColor:255,fontStyle:'bold',halign:'center'},base={fontSize:7,cellPadding:1.2,lineColor:[200,210,200],lineWidth:.2,textColor:30},R={halign:'right'};
+  let y=39;
+  doc.autoTable({startY:y,margin:{left:M,right:M},theme:'grid',styles:{...base,fontSize:9},headStyles:head,body:[
+    ['Entrées (cotisations + recettes diverses)',pdfF(entrees)+' F'],
+    ['Sorties (emprunts, aides, collation, tontine et dépenses)',pdfF(sorties)+' F'],
+    ['SOLDE DE L’AG',pdfF(entrees-sorties)+' F'],['Membres actifs',String(actifs.length)],
+    ['Membres ayant cotisé',String(presents.size)],['Membres sans versement',String(absents.length)]
+  ],columnStyles:{0:{cellWidth:105},1:{...R,cellWidth:38,fontStyle:'bold'}},
+  didParseCell:h=>{if(h.section==='body'&&h.row.index===2)h.cell.styles.fillColor=[232,245,232];}});
+  y=doc.lastAutoTable.finalY+7;
+  doc.setFont('helvetica','bold').setFontSize(10).setTextColor(...V).text('DÉTAIL DES COTISATIONS PAR MEMBRE',M,y);y+=3;
+  const cols=[['epargne','Épargne'],['loto','Loto'],['tontine_versee','Tontine'],['remboursement','Rembt'],['interets','Intérêts'],['frais_collation','Kola'],['emprunt','Emprunt'],['aide','Aide']];
+  const total=k=>cots.reduce((a,c)=>a+Number(c[k]||0),0),ordre=(data.membres||[]).map(m=>m.nom);
+  const lignes=[...cots].sort((a,b)=>ordre.indexOf(a.membre_nom)-ordre.indexOf(b.membre_nom));
+  doc.autoTable({startY:y,margin:{left:M,right:M},theme:'grid',styles:base,headStyles:head,
+    head:[['Membre',...cols.map(c=>c[1]),'Total versé']],
+    body:lignes.map(c=>[c.membre_nom,...cols.map(([k])=>c[k]?pdfF(c[k]):'—'),pdfF(c.total||0)]),
+    foot:[['TOTAL',...cols.map(([k])=>pdfF(total(k))),pdfF(cots.reduce((a,c)=>a+Number(c.total||0),0))]],
+    columnStyles:{0:{cellWidth:58},...Object.fromEntries(Array.from({length:cols.length+1},(_,i)=>[i+1,{halign:'right'}]))},
+    footStyles:{fillColor:[232,245,232],textColor:20,fontStyle:'bold'}});
+  y=doc.lastAutoTable.finalY+7;if(y>174){doc.addPage();y=18;}
+  doc.setFont('helvetica','bold').setFontSize(10).setTextColor(...V).text('MEMBRES ACTIFS SANS VERSEMENT',M,y);y+=3;
+  doc.autoTable({startY:y,margin:{left:M,right:M},theme:'grid',styles:base,headStyles:head,
+    head:[['Membre','Statut']],body:absents.length?absents.map(m=>[m.nom,'Aucun versement enregistré']):[['—','Tous les membres actifs ont une ligne de cotisation.']],
+    columnStyles:{0:{cellWidth:90}}});
+  y=doc.lastAutoTable.finalY+8;if(y>190){doc.addPage();y=20;}
+  doc.setFont('helvetica','bold').setFontSize(9).setTextColor(20).text('La Trésorière',M+8,y);
+  doc.text('Le Secrétaire Général',W-M-8,y,{align:'right'});
+  const nb=r=>((data.membres||[]).find(m=>m.role===r)||{}).nom||'';
+  doc.setFont('helvetica','normal').setFontSize(8.5).text(nb('Trésorière'),M+8,y+12);
+  doc.text(nb('Secrétaire général'),W-M-8,y+12,{align:'right'});
+  const n=doc.getNumberOfPages();for(let p=1;p<=n;p++){doc.setPage(p);doc.setFont('helvetica','normal').setFontSize(7.5).setTextColor(110).text('Document généré depuis FABAMA · Transparence · Suivi · Solidarité — page '+p+'/'+n,W/2,205,{align:'center'});}
+  return doc;
+};
+
 // ══ PDF DES SITUATIONS (bureau) : téléchargement direct d'un membre ou de tous ══
 let _jspdfP=null;
 const chargerJsPDF=()=>{
@@ -2111,16 +2168,14 @@ function useExportPDF(){
   const [apercu,setApercu]=useState(null);
   useEffect(()=>()=>{if(apercu?.url)URL.revokeObjectURL(apercu.url);},[apercu?.url]);
   const fermer=()=>setApercu(null);
-  const lancer=async(data,liste,fichier,general)=>{
+  const lancer=async(data,liste,fichier,general,moisAG)=>{
     if(enCours)return;setEnCours(true);
     try{
       const [jsPDF,logo]=await Promise.all([chargerJsPDF(),chargerLogoB64()]);
-      const doc=general?construirePDFGeneral(jsPDF,logo,data):construirePDFSituations(jsPDF,logo,data,liste);
-      const blob=doc.output('blob');
-      const url=URL.createObjectURL(blob);
-      setApercu({url,fichier:fichier+'.pdf',titre:general?'Situation générale FABAMA':liste.length>1?'Situations des membres FABAMA':'Situation du membre FABAMA'});
-    }
-    catch(e){console.error(e);window.alert('Prévisualisation PDF impossible : '+(e&&e.message||e));}
+      const doc=moisAG?construirePDFAg(jsPDF,logo,data,moisAG):general?construirePDFGeneral(jsPDF,logo,data):construirePDFSituations(jsPDF,logo,data,liste);
+      const blob=doc.output('blob'),url=URL.createObjectURL(blob);
+      setApercu({url,fichier:fichier+'.pdf',titre:moisAG?'Rapport AG '+MOIS[moisAG]+' '+ANNEE:general?'Situation générale FABAMA':liste.length>1?'Situations des membres FABAMA':'Situation du membre FABAMA'});
+    }catch(e){console.error(e);window.alert('Prévisualisation PDF impossible : '+(e&&e.message||e));}
     finally{setEnCours(false);}
   };
   return [enCours,lancer,apercu,fermer];
