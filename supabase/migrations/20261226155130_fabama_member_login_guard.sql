@@ -96,3 +96,16 @@ $function$;
 
 revoke all on function public.fabama_resoudre_membre_connexion(text) from public, anon, authenticated;
 grant execute on function public.fabama_resoudre_membre_connexion(text) to service_role;
+
+-- Permit the pre-authentication screen to read only active member names.
+-- This is staged separately so the new frontend can be deployed before the
+-- legacy SECURITY DEFINER RPC is removed in the final migration.
+revoke all on table public.membres from anon;
+grant select (nom) on table public.membres to anon;
+
+drop policy if exists membres_liste_connexion_anon on public.membres;
+create policy membres_liste_connexion_anon
+on public.membres
+for select
+to anon
+using (statut = 'actif' and user_id is not null);
