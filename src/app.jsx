@@ -738,10 +738,7 @@ function Login({onLogin,message}){
     setErr('');
     let email;
     if(etape==='membre'){
-      const c=normCode(code);
-      if(!c){setErr('Sélectionnez votre nom dans la liste.');return;}
-      if(!/^FBM\d{3}$/.test(c)||!pass){setErr(MSG_IDENTIFIANTS);return;}
-      email=c.toLowerCase()+'@membres.fabama.cm';
+      if(!String(nom||'').trim()||!pass){setErr(MSG_IDENTIFIANTS);return;}
     }else{
       const r=BUREAU_ROLES.find(x=>x.role===role);
       if(!r||!pass){setErr(r?MSG_IDENTIFIANTS:'Sélectionnez votre rôle.');return;}
