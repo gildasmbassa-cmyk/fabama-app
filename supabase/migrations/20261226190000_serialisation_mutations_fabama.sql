@@ -30,18 +30,15 @@ revoke all on function private.payer_report_impl_20261226(integer, integer, inte
 revoke all on function private.annuler_paiement_report_impl_20261226(bigint, text) from public, anon;
 revoke all on function private.cloturer_exercice_impl_20261226(jsonb) from public, anon;
 revoke all on function private.annuler_cloture_impl_20261226() from public, anon;
-revoke all on function private.modifier_ag_fabama_impl_20261226(integer, integer, date, text, boolean) from public, anon;
-grant execute on function private.payer_report_impl_20261226(integer, integer, integer, integer, text) to authenticated;
-grant execute on function private.annuler_paiement_report_impl_20261226(bigint, text) to authenticated;
-grant execute on function private.cloturer_exercice_impl_20261226(jsonb) to authenticated;
-grant execute on function private.annuler_cloture_impl_20261226() to authenticated;
-grant execute on function private.modifier_ag_fabama_impl_20261226(integer, integer, date, text, boolean) to authenticated;
-
+revoke all on function private.modifier_ag_fabama_impl_20261226(integer, integer, date, text, boolean) from public, anon, authenticated;
+-- Les fonctions privées ne sont appelées que par les wrappers SECURITY DEFINER.
+-- Aucun EXECUTE direct n'est accordé à authenticated.
+-- 
 -- 2) Verrou transactionnel commun. La clé est réservée à FABAMA.
 create or replace function private.serialiser_mutations_fabama()
 returns trigger
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $function$
 begin
@@ -77,15 +74,16 @@ end
 $block$;
 
 -- 3) Points d'entrée publics : verrou acquis avant d'appeler l'implémentation.
--- SECURITY INVOKER préserve les contrôles RLS. Les implémentations sont privées
--- et exécutables par authenticated uniquement via ces wrappers sérialisés.
+-- Les wrappers SECURITY DEFINER appellent les implémentations privées sans les exposer.
+-- Chaque implémentation conserve ses contrôles explicites basés sur auth.uid()/rôle ;
+-- search_path vide et noms d'objets qualifiés empêchent la résolution non fiable.
 
 create function public.payer_report(
   p_id integer, p_montant integer, p_annee integer, p_mois integer, p_note text default null
 )
 returns json
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $function$
 begin
@@ -100,7 +98,7 @@ $function$;
 create function public.annuler_paiement_report(p_paiement_id bigint, p_note text default null)
 returns json
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $function$
 begin
@@ -115,7 +113,7 @@ $function$;
 create function public.cloturer_exercice(p jsonb)
 returns json
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $function$
 begin
@@ -130,7 +128,7 @@ $function$;
 create function public.annuler_cloture()
 returns json
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $function$
 begin
@@ -151,7 +149,7 @@ create function public.modifier_ag_fabama(
 )
 returns json
 language plpgsql
-security invoker
+security definer
 set search_path = ''
 as $function$
 begin
