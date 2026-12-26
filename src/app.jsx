@@ -5,13 +5,32 @@ const SUPA_URL='https://qygjxmgfmfnquxvszzqy.supabase.co';
 const SUPA_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InF5Z2p4bWdmbWZucXV4dnN6enF5Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU2NjIwMjIsImV4cCI6MjEwMTIzODAyMn0.BKg5Ty-SfAeNw5LJDsNeXdeB7B_rWXmRl6l7ksH28Ow';
 
 let _token=null,_refresh=null,_exp=0,_userId=null,_userEmail=null;
+// La session survit à un rechargement du même onglet, sans être conservée
+// durablement dans localStorage. Le profil sera toujours revalidé par statut_compte().
+const SESSION_KEY='fabama_auth_session';
+try{
+  const saved=JSON.parse(sessionStorage.getItem(SESSION_KEY)||'null');
+  if(saved&&typeof saved.access_token==='string'&&typeof saved.refresh_token==='string'&&saved.user?.id){
+    _token=saved.access_token;_refresh=saved.refresh_token;_exp=Number(saved.exp)||0;
+    _userId=saved.user.id;_userEmail=saved.user.email||null;
+  }
+}catch(e){}
+function sauvegarderSession(){
+  try{
+    if(!_token||!_refresh||!_userId){sessionStorage.removeItem(SESSION_KEY);return;}
+    sessionStorage.setItem(SESSION_KEY,JSON.stringify({
+      access_token:_token,refresh_token:_refresh,exp:_exp,
+      user:{id:_userId,email:_userEmail}
+    }));
+  }catch(e){console.warn('Stockage temporaire de session indisponible.');}
+}
 const MSG_SESSION='Session expirée : déconnectez-vous puis reconnectez-vous.';
 // Renouvelle le jeton de connexion (valable ~1 h) avec le refresh_token, une seule fois à la fois.
 let _renouv=null;
 function renouvelerSession(){
   if(!_refresh)return Promise.resolve(false);
   if(!_renouv)_renouv=fetch(SUPA_URL+'/auth/v1/token?grant_type=refresh_token',{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPA_KEY},body:JSON.stringify({refresh_token:_refresh})})
-    .then(r=>r.ok?r.json():null).then(d=>{if(d&&d.access_token){_token=d.access_token;_refresh=d.refresh_token||_refresh;_exp=Date.now()+(d.expires_in||3600)*1000;return true;}return false;})
+    .then(r=>r.ok?r.json():null).then(d=>{if(d&&d.access_token){_token=d.access_token;_refresh=d.refresh_token||_refresh;_exp=Date.now()+(d.expires_in||3600)*1000;sauvegarderSession();return true;}return false;})
     .catch(()=>false).finally(()=>{_renouv=null;});
   return _renouv;
 }
@@ -61,18 +80,29 @@ const supa={
   auth:{
     signInWithPassword:async({email,password})=>{
       const d=await supaFetch('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email,password}),headers:{'Content-Type':'application/json','apikey':SUPA_KEY}});
-      _token=d.access_token;_refresh=d.refresh_token||null;_exp=Date.now()+(d.expires_in||3600)*1000;_userId=d.user?.id;_userEmail=d.user?.email;
+      _token=d.access_token;_refresh=d.refresh_token||null;_exp=Date.now()+(d.expires_in||3600)*1000;_userId=d.user?.id;_userEmail=d.user?.email;sauvegarderSession();
       return {data:{user:d.user},error:null};
     },
     signInMemberWithName:async({nom,password})=>{
       const r=await fetch(SUPA_URL+'/functions/v1/fabama-member-login',{method:'POST',headers:{'Content-Type':'application/json','apikey':SUPA_KEY},body:JSON.stringify({nom,password})});
       const d=await r.json().catch(()=>({}));
       if(!r.ok||!d.access_token||!d.user)throw new Error('Identifiants incorrects.');
-      _token=d.access_token;_refresh=d.refresh_token||null;_exp=Date.now()+(d.expires_in||3600)*1000;_userId=d.user?.id;_userEmail=d.user?.email;
+      _token=d.access_token;_refresh=d.refresh_token||null;_exp=Date.now()+(d.expires_in||3600)*1000;_userId=d.user?.id;_userEmail=d.user?.email;sauvegarderSession();
       return {data:{user:d.user},error:null};
     },
-    signOut:()=>{_token=null;_refresh=null;_exp=0;_userId=null;_userEmail=null;return Promise.resolve()},
-    getUser:()=>Promise.resolve({data:{user:_userId?{id:_userId,email:_userEmail}:null}}),
+    signOut:()=>{_token=null;_refresh=null;_exp=0;_userId=null;_userEmail=null;try{sessionStorage.removeItem(SESSION_KEY)}catch(e){}return Promise.resolve()},
+    getUser:async()=>{
+      if(!_token)return {data:{user:null},error:null};
+      try{
+        const user=await supaFetch('/auth/v1/user');
+        if(!user?.id){await supa.auth.signOut();return {data:{user:null},error:null};}
+        _userId=user.id;_userEmail=user.email||_userEmail;sauvegarderSession();
+        return {data:{user},error:null};
+      }catch(error){
+        if(error?.message===MSG_SESSION){await supa.auth.signOut();return {data:{user:null},error:null};}
+        throw error;
+      }
+    },
   }
 };
 
