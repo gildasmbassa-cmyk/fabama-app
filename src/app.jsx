@@ -1648,8 +1648,8 @@ function TabReports({data={},role,onSaved}){
     try{
       const x=await supaFetch('/rest/v1/rpc/payer_report',{method:'POST',body:JSON.stringify({p_id:r.id,p_montant:v,p_annee:ANNEE,p_mois:moisPaiement,p_note:note||null})});
       setMontant('');setNote('');
-      if(onSaved)await onSaved();
-      setMsg({type:'success',t:`Paiement enregistré. Reste à payer : ${fmt(x&&x.reste)} F.`});
+      const actualise=onSaved?await onSaved():true;
+      setMsg(actualise===false?{type:'warn',t:`Paiement enregistré (reste ${fmt(x&&x.reste)} F), mais l'actualisation a échoué. Recharge les données avant une nouvelle opération.`}:{type:'success',t:`Paiement enregistré. Reste à payer : ${fmt(x&&x.reste)} F.`});
     }catch(e){setMsg({type:'danger',t:'Non enregistré : '+(e&&e.message||e)});}
     setEnCours(false);
   };
@@ -1658,8 +1658,8 @@ function TabReports({data={},role,onSaved}){
     setEnCours(true);setMsg(null);
     try{
       const x=await supaFetch('/rest/v1/rpc/annuler_paiement_report',{method:'POST',body:JSON.stringify({p_paiement_id:p.id,p_note:'Annulation demandée depuis FABAMA'})});
-      if(onSaved)await onSaved();
-      setMsg({type:'success',t:`Paiement annulé. Reste à payer : ${fmt(x&&x.reste)} F.`});
+      const actualise=onSaved?await onSaved():true;
+      setMsg(actualise===false?{type:'warn',t:`Annulation effectuée (reste ${fmt(x&&x.reste)} F), mais l'actualisation a échoué. Recharge les données avant une nouvelle opération.`}:{type:'success',t:`Paiement annulé. Reste à payer : ${fmt(x&&x.reste)} F.`});
     }catch(e){setMsg({type:'danger',t:'Annulation refusée : '+(e&&e.message||e)});}
     setEnCours(false);
   };
@@ -2535,8 +2535,9 @@ function App(){
       const ok=[m,r,t,p,cots,rep,cal,payments].every(x=>Array.isArray(x));
       if(ok){try{localStorage.setItem(cacheKey(),JSON.stringify(fresh))}catch(e){}majDatesAG(fresh.reunions);setData(fresh);setPerime(null);}
       else{let c=null;try{c=JSON.parse(localStorage.getItem(cacheKey())||'null')}catch(e){}majDatesAG((c||fresh).reunions);setData(c||fresh);setPerime(c?(c._maj||'inconnue'):'aucune');}
-    }catch(e){console.error(e)}
-    setLoading(false);
+      return ok;
+    }catch(e){console.error(e);return false}
+    finally{setLoading(false)}
   };
 
   // Espace membre : uniquement les lignes que la base (RLS) autorise pour ce compte
