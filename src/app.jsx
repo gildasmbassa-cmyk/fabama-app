@@ -1995,12 +1995,19 @@ const construirePDFSituations=(jsPDF,logo,data,liste)=>{
       didParseCell:(h)=>{if(h.section==='body'&&h.row.index===9){h.cell.styles.fontStyle='bold';h.cell.styles.fillColor=reste>0?[253,236,234]:[232,245,232];}}});
     titre('Cotisations par AG');
     if(c.length){
-      const cols=COTI_VERSE.map(([k,l])=>[k,l==='Remboursement'?'Rembt':l]);
+      const cols=COTI_VERSE.map(([k,l])=>[k,({Inscription:'Inscr.',Remboursement:'Rembt',Collation:'Collat.'})[l]||l]);
       table({head:[['Mois',...cols.map(x=>x[1]),'Total']],
         body:c.map(x=>[MOIS[x.mois],...cols.map(([k])=>x[k]?pdfF(x[k]):''),pdfF(x.total)]),
         foot:[['Total',...cols.map(([k])=>pdfF(c.reduce((a,x)=>a+(x[k]||0),0))),pdfF(sit.verse)]],
-        styles:{fontSize:7,cellPadding:1.1,lineColor:[200,210,200],lineWidth:0.2,textColor:30,halign:'right'},
-        columnStyles:{0:{halign:'left'}},footStyles:{fillColor:[232,245,232],textColor:20,fontStyle:'bold'}});
+        tableWidth:'wrap',
+        styles:{fontSize:6.5,cellPadding:0.8,overflow:'ellipsize',lineColor:[200,210,200],lineWidth:0.2,textColor:30,halign:'right',minCellWidth:11},
+        columnStyles:{
+          0:{halign:'left',cellWidth:14},
+          1:{cellWidth:15},2:{cellWidth:15},3:{cellWidth:14},4:{cellWidth:15},
+          5:{cellWidth:11},6:{cellWidth:14},7:{cellWidth:18},8:{cellWidth:13},
+          9:{cellWidth:15},10:{cellWidth:18}
+        },
+        footStyles:{fillColor:[232,245,232],textColor:20,fontStyle:'bold'}});
     }else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucune cotisation enregistrée en '+ANNEE+'.',M,y+3);y+=9;}
     titre('Prêts');
     if(sit.prets.length){
