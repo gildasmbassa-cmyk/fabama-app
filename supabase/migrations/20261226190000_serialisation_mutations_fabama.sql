@@ -19,11 +19,11 @@ alter function public.modifier_ag_fabama(integer, integer, date, text, boolean)
   rename to modifier_ag_fabama_impl_20261226;
 
 -- Les implémentations sont déplacées dans le schéma privé, non exposé par PostgREST.
-alter function private.payer_report_impl_20261226(integer, integer, integer, integer, text) set schema private;
-alter function private.annuler_paiement_report_impl_20261226(bigint, text) set schema private;
-alter function private.cloturer_exercice_impl_20261226(jsonb) set schema private;
-alter function private.annuler_cloture_impl_20261226() set schema private;
-alter function private.modifier_ag_fabama_impl_20261226(integer, integer, date, text, boolean) set schema private;
+alter function public.payer_report_impl_20261226(integer, integer, integer, integer, text) set schema private;
+alter function public.annuler_paiement_report_impl_20261226(bigint, text) set schema private;
+alter function public.cloturer_exercice_impl_20261226(jsonb) set schema private;
+alter function public.annuler_cloture_impl_20261226() set schema private;
+alter function public.modifier_ag_fabama_impl_20261226(integer, integer, date, text, boolean) set schema private;
 
 -- Les implémentations privées ne sont exécutables que par authenticated via les wrappers.
 revoke all on function private.payer_report_impl_20261226(integer, integer, integer, integer, text) from public, anon;
@@ -77,16 +77,15 @@ end
 $block$;
 
 -- 3) Points d'entrée publics : verrou acquis avant d'appeler l'implémentation.
--- SECURITY DEFINER est nécessaire ici uniquement pour garder les implémentations
--- internes non exécutables directement. Chaque implémentation conserve ses contrôles
--- de rôle basés sur auth.uid(); les signatures publiques sont limitées à authenticated.
+-- SECURITY INVOKER préserve les contrôles RLS. Les implémentations sont privées
+-- et exécutables par authenticated uniquement via ces wrappers sérialisés.
 
 create function public.payer_report(
   p_id integer, p_montant integer, p_annee integer, p_mois integer, p_note text default null
 )
 returns json
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $function$
 begin
@@ -94,14 +93,14 @@ begin
     raise exception 'Authentification requise' using errcode = '42501';
   end if;
   perform pg_catalog.pg_advisory_xact_lock(20261226, 15001);
-  return public.payer_report_impl_20261226(p_id, p_montant, p_annee, p_mois, p_note);
+  return private.payer_report_impl_20261226(p_id, p_montant, p_annee, p_mois, p_note);
 end
 $function$;
 
 create function public.annuler_paiement_report(p_paiement_id bigint, p_note text default null)
 returns json
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $function$
 begin
@@ -109,14 +108,14 @@ begin
     raise exception 'Authentification requise' using errcode = '42501';
   end if;
   perform pg_catalog.pg_advisory_xact_lock(20261226, 15001);
-  return public.annuler_paiement_report_impl_20261226(p_paiement_id, p_note);
+  return private.annuler_paiement_report_impl_20261226(p_paiement_id, p_note);
 end
 $function$;
 
 create function public.cloturer_exercice(p jsonb)
 returns json
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $function$
 begin
@@ -124,14 +123,14 @@ begin
     raise exception 'Authentification requise' using errcode = '42501';
   end if;
   perform pg_catalog.pg_advisory_xact_lock(20261226, 15001);
-  return public.cloturer_exercice_impl_20261226(p);
+  return private.cloturer_exercice_impl_20261226(p);
 end
 $function$;
 
 create function public.annuler_cloture()
 returns json
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $function$
 begin
@@ -139,7 +138,7 @@ begin
     raise exception 'Authentification requise' using errcode = '42501';
   end if;
   perform pg_catalog.pg_advisory_xact_lock(20261226, 15001);
-  return public.annuler_cloture_impl_20261226();
+  return private.annuler_cloture_impl_20261226();
 end
 $function$;
 
@@ -152,7 +151,7 @@ create function public.modifier_ag_fabama(
 )
 returns json
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $function$
 begin
@@ -160,7 +159,7 @@ begin
     raise exception 'Authentification requise' using errcode = '42501';
   end if;
   perform pg_catalog.pg_advisory_xact_lock(20261226, 15001);
-  return public.modifier_ag_fabama_impl_20261226(
+  return private.modifier_ag_fabama_impl_20261226(
     p_annee, p_mois, p_date_reunion, p_lieu, p_modifier_lieu
   );
 end
