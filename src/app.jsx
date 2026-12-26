@@ -715,7 +715,7 @@ function Login({onLogin,message}){
   const [ok,setOk]=useState(false);
   const firstRef=useRef(null);
   useEffect(()=>{setErr(message||'')},[message]);
-  useEffect(()=>{if(etape!=='choix'&&firstRef.current)firstRef.current.focus()},[etape,noms]);
+  useEffect(()=>{if(etape!=='choix'&&firstRef.current)firstRef.current.focus()},[etape]);
 
   const ouvrir=()=>{if(!espace)return;setErr('');setPass('');setShowPass(false);setEtape(espace);};
   const retour=()=>{setErr('');setPass('');setEtape('choix');};
