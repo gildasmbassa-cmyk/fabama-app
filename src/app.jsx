@@ -1323,8 +1323,30 @@ function TabTontine({data}){
 }
 
 // ─── PRÊTS ────────────────────────────────────────────────────────────────────
-function TabPrets({data}){
+function TabPrets({data,role,onSaved}){
   const {prets=[]}=data;
+  const [formPret,setFormPret]=useState(null),[capital,setCapital]=useState(''),[interets,setInterets]=useState('0');
+  const [moisPaiement,setMoisPaiement]=useState(()=>new Date().getMonth()+1),[datePaiement,setDatePaiement]=useState(todayISO()),[notePaiement,setNotePaiement]=useState('');
+  const [pretBusy,setPretBusy]=useState(false),[pretMsg,setPretMsg]=useState('');
+  const peutRembourser=!enArchive()&&(role==='Trésorière'||role==='Secrétaire général');
+  const remboursements=data.remboursementsPrets||[];
+  const enregistrerRemboursement=async(p)=>{
+    const v=Math.round(Number(capital)||0),it=Math.round(Number(interets)||0),reste=Math.max(0,Number(p.capital||0)-Number(p.montant_rembourse||0));
+    if(v<=0||it<0){setPretMsg('Saisis un capital positif et des intérêts valides.');return;}
+    if(v>reste){setPretMsg('Le capital remboursé dépasse le capital restant ('+fmt(reste)+' F).');return;}
+    setPretBusy(true);setPretMsg('');
+    try{await supaFetch('/rest/v1/rpc/enregistrer_remboursement_pret',{method:'POST',body:JSON.stringify({p_operation_id:crypto.randomUUID(),p_pret_id:p.id,p_annee:ANNEE,p_mois:moisPaiement,p_date_paiement:datePaiement,p_capital:v,p_interets:it,p_note:notePaiement||null})});
+      setCapital('');setInterets('0');setNotePaiement('');setFormPret(null);const ok=onSaved?await onSaved():true;
+      setPretMsg(ok===false?'Remboursement enregistré, mais actualisation impossible. Recharge avant une nouvelle opération.':'Remboursement enregistré et solde actualisé.');
+    }catch(e){setPretMsg('Remboursement non enregistré : '+(e.message||e));}finally{setPretBusy(false);}
+  };
+  const annulerRemboursement=async(r)=>{
+    const motif=prompt('Motif obligatoire pour annuler ce remboursement :');if(!motif||!motif.trim())return;
+    if(!confirm('Confirmer l’annulation de '+fmt(r.capital_rembourse+r.interets)+' F ? L’historique sera conservé.'))return;
+    setPretBusy(true);setPretMsg('');try{await supaFetch('/rest/v1/rpc/annuler_remboursement_pret',{method:'POST',body:JSON.stringify({p_remboursement_id:r.id,p_motif:motif.trim()})});
+      const ok=onSaved?await onSaved():true;setPretMsg(ok===false?'Annulation effectuée, actualisation impossible. Recharge les données.':'Remboursement annulé ; solde recalculé.');
+    }catch(e){setPretMsg('Annulation refusée : '+(e.message||e));}finally{setPretBusy(false);}
+  };
   const moisActuel=moisCourant();
   const [filtre,setFiltre]=useState('actifs');
   const [ouvert,setOuvert]=useState(null);
@@ -1358,6 +1380,7 @@ function TabPrets({data}){
         ))}
       </div>
       {vus.length===0&&<Empty icon="check" title="Rien à afficher" text="Aucun prêt dans cette catégorie."/>}
+      {pretMsg&&<div style={{marginBottom:12}}><Alert type={/non enregistré|refusée|impossible|dépasse/i.test(pretMsg)?'danger':'success'}>{pretMsg}</Alert></div>}
       <div className="loans">
       {vus.map((p,i)=>{const cle=p.p.id??i,open=ouvert===cle;return(
         <div className={`loan${open?' open':''}`} key={cle} role="button" tabIndex={0} aria-expanded={open} onClick={()=>setOuvert(open?null:cle)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setOuvert(open?null:cle);}}} style={{cursor:'pointer'}}>
@@ -1381,16 +1404,21 @@ function TabPrets({data}){
               <div style={{textAlign:'right'}}><div className="note">Reste dû</div><Amt v={p.total_du} tone={p.statut==='retard'?'neg':''}/></div>
             </div>
           )}
-          {open&&(()=>{const remb=(data.cotisations||[]).filter(c=>c.membre_nom===p.membre&&(c.remboursement||0)>0).sort((a,b)=>a.mois-b.mois);
-            const autres=prets.filter(x=>x.membre_nom===p.membre&&x.id!==p.p.id).length;
+          {open&&(()=>{const remb=remboursements.filter(r=>Number(r.pret_id)===Number(p.p.id));
+            const legacy=(data.cotisations||[]).filter(c=>c.membre_nom===p.membre&&(c.remboursement||0)>0).sort((a,b)=>a.mois-b.mois);
             return <div className="loan-detail">
               <div className="loan-line"><span>Accordé à l’AG du</span><b>{dateJJMM(dateOctroi(p.p))}</b></div>
               <div className="loan-line"><span>Échéance</span><b>{dateJJMM(echeancePret(p.p))}</b></div>
               {p.statut!=='solde'&&<div className="loan-line"><span>Arrêt des pénalités</span><b>{!priseAvantSeptembre(p.p)&&!DATES_AG[12]?'à la cassation de décembre':dateJJMM(new Date(finPenalite(p.p).getTime()-864e5))}</b></div>}
               <div className="loan-line"><span>Capital · remboursé</span><b>{fmt(p.capital)} F · {fmt(p.rembourse)} F</b></div>
-              <div className="loan-sep">Remboursements saisis en AG{autres?' (tous ses prêts)':''}</div>
-              {remb.length?remb.map(c=><div className="loan-line" key={c.mois}><span>AG de {MOIS[c.mois].toLowerCase()}</span><b>{fmt(c.remboursement)} F</b></div>)
-                :<div className="note">Aucun remboursement saisi en AG.</div>}
+              <div className="loan-sep">Journal de ce prêt</div>
+              {remb.length?remb.map(r=><div className="loan-line" key={r.id}><span>{fmtDateFR(r.date_paiement)} · AG {MOIS[r.mois]} · capital {fmt(r.capital_rembourse)} F{r.interets?` + intérêts ${fmt(r.interets)} F`:''}{r.annule_le?' · ANNULÉ':''}</span>{!r.annule_le&&peutRembourser&&<button className="btn btn-secondary" disabled={pretBusy} onClick={e=>{e.stopPropagation();annulerRemboursement(r)}}>Annuler</button>}</div>):<div className="note">Aucun remboursement rattaché à ce prêt.</div>}
+              {legacy.length>0&&<Alert type="warn">Remboursements historiques non ventilés : {legacy.map(c=>`${MOIS[c.mois]} ${fmt(c.remboursement)} F`).join(' · ')}. Ils ne sont attribués à aucun prêt.</Alert>}
+              {peutRembourser&&p.statut!=='annule'&&p.solde>0&&<div onClick={e=>e.stopPropagation()}><button className="btn btn-primary btn-block" onClick={()=>{setFormPret(formPret===p.p.id?null:p.p.id);setCapital('');setInterets('0');setPretMsg('');}}>Enregistrer un remboursement</button>
+                {formPret===p.p.id&&<div className="card" style={{marginTop:10}}><div className="form-row"><div className="field"><label>Capital remboursé (F)</label><input type="number" min="1" max={p.solde} value={capital} onChange={e=>setCapital(e.target.value)}/></div><div className="field"><label>Intérêts (F)</label><input type="number" min="0" value={interets} onChange={e=>setInterets(e.target.value)}/></div></div>
+                  <div className="form-row"><div className="field"><label>Mois de l’AG</label><select value={moisPaiement} onChange={e=>setMoisPaiement(Number(e.target.value))}>{MOIS.slice(1).map((m,i)=><option key={i} value={i+1}>{m}</option>)}</select></div><div className="field"><label>Date du paiement</label><input type="date" value={datePaiement} onChange={e=>setDatePaiement(e.target.value)}/></div></div>
+                  <div className="field"><label>Note facultative</label><input value={notePaiement} onChange={e=>setNotePaiement(e.target.value)} maxLength="300"/></div>
+                  <button className="btn btn-primary btn-block" disabled={pretBusy} onClick={()=>enregistrerRemboursement(p.p)}>{pretBusy?'Enregistrement…':'Valider le remboursement'}</button></div>}</div>}
             </div>;})()}
         </div>
       );})}
@@ -2703,7 +2731,7 @@ function App(){
     if(!silent)setLoading(true); // rafraîchissement discret après un enregistrement : l'écran reste affiché
     try{
       await chargerExercice();
-      const [m,r,t,p,cots,rep,cal,payments]=await Promise.all([
+      const [m,r,t,p,cots,rep,cal,payments,remboursements]=await Promise.all([
         supaFetch('/rest/v1/membres?select=*&order=nom.asc').catch(()=>null),
         supaFetch('/rest/v1/reunions?select=*&annee=eq.'+ANNEE+'&order=mois.asc').catch(()=>null),
         supaFetch('/rest/v1/tontine?select=*&annee=eq.'+ANNEE+'&order=rang.asc').catch(()=>null),
@@ -2712,15 +2740,16 @@ function App(){
         supaFetch('/rest/v1/reports_impayes?select=*').catch(()=>null),
         supaFetch('/rest/v1/calendrier_reception?select=*&annee=eq.'+ANNEE+'&order=mois.asc').catch(()=>null),
         supaFetch('/rest/v1/paiements_reports?select=*&order=created_at.desc').catch(()=>null),
+        supaFetch('/rest/v1/remboursements_prets?select=*&order=date_paiement.desc').catch(()=>null),
       ]);
       // Normaliser cotisations : ajouter membre_nom depuis le join
       const cotsNorm=(cots||[]).map(c=>({...c,membre_nom:c.membres?.nom||''}));
       // get role
       const bureau=await supaFetch(`/rest/v1/bureau?select=role&id=eq.${_userId}`).catch(()=>[]);
       setRole(bureau?.[0]?.role||'membre');
-      const fresh={membres:m||[],reunions:r||[],tontine:t||[],prets:p||[],cotisations:cotsNorm,reports:rep||[],paiementsReports:payments||[],calendrier:cal||[],synthese:[],_maj:new Date().toISOString(),_charge:{prets:Array.isArray(p),reports:Array.isArray(rep),paiementsReports:Array.isArray(payments)}};
+      const fresh={membres:m||[],reunions:r||[],tontine:t||[],prets:p||[],cotisations:cotsNorm,reports:rep||[],paiementsReports:payments||[],remboursementsPrets:remboursements||[],calendrier:cal||[],synthese:[],_maj:new Date().toISOString(),_charge:{prets:Array.isArray(p),reports:Array.isArray(rep),paiementsReports:Array.isArray(payments),remboursementsPrets:Array.isArray(remboursements)}};
       // Repli hors ligne : dernier chargement réussi, gardé sur l'appareil du membre connecté (effacé à la déconnexion)
-      const ok=[m,r,t,p,cots,rep,cal,payments].every(x=>Array.isArray(x));
+      const ok=[m,r,t,p,cots,rep,cal,payments,remboursements].every(x=>Array.isArray(x));
       if(ok){try{localStorage.setItem(cacheKey(),JSON.stringify(fresh))}catch(e){}majDatesAG(fresh.reunions);setData(fresh);setPerime(null);}
       else{let c=null;try{c=JSON.parse(localStorage.getItem(cacheKey())||'null')}catch(e){}majDatesAG((c||fresh).reunions);setData(c||fresh);setPerime(c?(c._maj||'inconnue'):'aucune');}
       return ok;
@@ -2824,7 +2853,7 @@ function App(){
           {activeTab==='dashboard'&&<TabDashboard data={data} setActiveTab={setActiveTab}/>}
           {activeTab==='membres'&&<TabMembres data={data} role={role}/>}
           {activeTab==='tontine'&&<TabTontine data={data}/>}
-          {activeTab==='prets'&&<TabPrets data={data}/>}
+          {activeTab==='prets'&&<TabPrets data={data} role={role} onSaved={()=>loadData(auth,{silent:true})}/> }
           {activeTab==='reunions'&&<TabReunions data={data}/>}
           {activeTab==='cloture'&&<TabCloture data={data} onDone={()=>{ANNEE_VUE=null;setActiveTab('dashboard');loadData(auth);}}/>}
           {activeTab==='detail'&&!enArchive()&&<TabDetailAG data={data} onSaved={()=>loadData(auth,{silent:true})}/>}
