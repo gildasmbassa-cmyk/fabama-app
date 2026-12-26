@@ -1643,11 +1643,13 @@ function TabReports({data={},role,onSaved}){
   const enregistrer=async(r)=>{
     const v=Math.round(Number(montant)||0);
     if(v<=0){setMsg({type:'warn',t:'Saisis un montant.'});return;}
+    if(v>Number(r.reste_a_payer||0)){setMsg({type:'warn',t:`Le montant dépasse le solde restant (${fmt(r.reste_a_payer)} F).`});return;}
     setEnCours(true);setMsg(null);
     try{
       const x=await supaFetch('/rest/v1/rpc/payer_report',{method:'POST',body:JSON.stringify({p_id:r.id,p_montant:v,p_annee:ANNEE,p_mois:moisPaiement,p_note:note||null})});
+      setMontant('');setNote('');
+      if(onSaved)await onSaved();
       setMsg({type:'success',t:`Paiement enregistré. Reste à payer : ${fmt(x&&x.reste)} F.`});
-      setMontant('');setNote('');onSaved&&onSaved();
     }catch(e){setMsg({type:'danger',t:'Non enregistré : '+(e&&e.message||e)});}
     setEnCours(false);
   };
@@ -1656,7 +1658,8 @@ function TabReports({data={},role,onSaved}){
     setEnCours(true);setMsg(null);
     try{
       const x=await supaFetch('/rest/v1/rpc/annuler_paiement_report',{method:'POST',body:JSON.stringify({p_paiement_id:p.id,p_note:'Annulation demandée depuis FABAMA'})});
-      setMsg({type:'success',t:`Paiement annulé. Reste à payer : ${fmt(x&&x.reste)} F.`});onSaved&&onSaved();
+      if(onSaved)await onSaved();
+      setMsg({type:'success',t:`Paiement annulé. Reste à payer : ${fmt(x&&x.reste)} F.`});
     }catch(e){setMsg({type:'danger',t:'Annulation refusée : '+(e&&e.message||e)});}
     setEnCours(false);
   };
@@ -1687,12 +1690,12 @@ function TabReports({data={},role,onSaved}){
           {peutPayer&&ouvert===r.id&&(
             <div style={{padding:'12px 14px',borderBottom:'1px solid var(--line2)',background:'var(--line2)'}}>
               <div className="form-row">
-                <div className="field" style={{margin:0}}><label htmlFor={`pay-m-${r.id}`}>Montant encaissé (F)</label><input id={`pay-m-${r.id}`} type="number" min="1" max={r.reste_a_payer} inputMode="numeric" value={montant} onChange={e=>setMontant(e.target.value)} placeholder={`max ${fmt(r.reste_a_payer)}`}/></div>
+                <div className="field" style={{margin:0}}><label htmlFor={`pay-m-${r.id}`}>Montant encaissé (F)</label><input id={`pay-m-${r.id}`} type="number" min="1" max={r.reste_a_payer} inputMode="numeric" value={montant} onChange={e=>{setMontant(e.target.value);setMsg(null);}} placeholder={`max ${fmt(r.reste_a_payer)}`}/></div>
                 <div className="field" style={{margin:0}}><label htmlFor={`pay-month-${r.id}`}>Mois d'encaissement</label><select id={`pay-month-${r.id}`} value={moisPaiement} onChange={e=>setMoisPaiement(Number(e.target.value))}>{MOIS.slice(1).map((m,i)=><option key={i+1} value={i+1}>{m}</option>)}</select></div>
               </div>
               <div className="field" style={{marginTop:10}}><label htmlFor={`pay-n-${r.id}`}>Note (facultatif)</label><input id={`pay-n-${r.id}`} value={note} onChange={e=>setNote(e.target.value)} placeholder="ex. règlement à l'AG"/></div>
               <div className="form-row" style={{marginTop:10}}>
-                <button className="btn btn-primary" disabled={enCours} onClick={()=>enregistrer(r)}><Icon n="check" size="sm"/>{enCours?'Enregistrement…':'Enregistrer le paiement'}</button>
+                <button className="btn btn-primary" disabled={enCours||!montant||Number(montant)<=0||Number(montant)>Number(r.reste_a_payer||0)} onClick={()=>enregistrer(r)}><Icon n="check" size="sm"/>{enCours?'Enregistrement…':'Enregistrer le paiement'}</button>
               </div>
               {msg&&<div style={{marginTop:10}}><Alert type={msg.type}>{msg.t}</Alert></div>}
               {(data.paiementsReports||[]).filter(p=>p.report_id===r.id&&p.type_operation==='paiement').length>0&&<div style={{marginTop:14}}><div className="row-title">Historique des paiements</div>{(data.paiementsReports||[]).filter(p=>p.report_id===r.id&&p.type_operation==='paiement').map(p=>{const annule=(data.paiementsReports||[]).some(a=>a.type_operation==='annulation'&&a.paiement_origine_id===p.id);return <div key={p.id} className="row" style={{padding:'8px 0'}}><div className="row-main"><div className="row-title">{fmt(p.montant)} F · {MOIS_COURT[p.mois]} {p.annee}</div><div className="row-sub">{p.created_at?new Date(p.created_at).toLocaleDateString('fr-FR'):''} · {p.created_by_nom||'Bureau'}{p.note?' · '+p.note:''}</div></div><div className="row-right">{annule?<Chip>Annulé</Chip>:<button className="btn btn-secondary" disabled={enCours} onClick={()=>annulerPaiement(p)}>Annuler</button>}</div></div>})}</div>}
