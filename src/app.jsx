@@ -184,23 +184,24 @@ const calcSynthese=(data={})=>{
     .sort((a,b)=>a.membre.localeCompare(b.membre));
 };
 const moisAvecActivite=(data={})=>{
-  const {cotisations=[],tontine=[],reunions=[]}=data;
+  const {cotisations=[],tontine=[],reunions=[],remboursementsPrets=[]}=data;
   return Array.from({length:12},(_,i)=>i+1).filter(m=>{
     const cs=cotisations.filter(c=>Number(c.mois)===m);
     const r=reunions.find(x=>Number(x.mois)===m);
     const t=tontine.find(x=>Number(x.rang)===m&&x.statut==='Reçu');
-    return cs.length>0||!!t||!!(r&&(r.date_reunion||Number(r.recettes_diverses)||Number(r.depenses_diverses)));
+    return cs.length>0||remboursementsPrets.some(x=>Number(x.mois)===m&&!x.annule_le)||!!t||!!(r&&(r.date_reunion||Number(r.recettes_diverses)||Number(r.depenses_diverses)));
   });
 };
 const calcBilans=(data={})=>{
-  const {cotisations=[],tontine=[],reunions=[]}=data;
+  const {cotisations=[],tontine=[],reunions=[],remboursementsPrets=[]}=data;
   const out=[];
   for(const m of moisAvecActivite(data)){
     const cs=cotisations.filter(c=>Number(c.mois)===m);
     const sum=k=>cs.reduce((s,c)=>s+Number(c[k]||0),0);
     const t=tontine.find(x=>Number(x.rang)===m&&x.statut==='Reçu');
     const r=reunions.find(x=>Number(x.mois)===m);
-    const e=sum('total')+Number(r?.recettes_diverses||0);
+    const rembs=remboursementsPrets.filter(x=>Number(x.mois)===m&&!x.annule_le);
+    const e=sum('total')+rembs.reduce((a,x)=>a+Number(x.capital_rembourse||0)+Number(x.interets||0),0)+Number(r?.recettes_diverses||0);
     const so=sum('emprunt')+sum('aide')+sum('frais_collation')+(t?Number(t.pot||120000):0)+Number(r?.depenses_diverses||0);
     out.push({mois:m,date:r?.date_reunion||'',entrees:e,sorties:so,solde:e-so,beneficiaire:t?.beneficiaire_nom||''});
   }
@@ -494,9 +495,13 @@ const feuilleAG=(wb,ctx,data,m)=>{
   th(1,1,'ENTRÉES');th(2,3,'Montant');th(SL[0],SL[1],'SORTIES');th(SA[0],SA[1],'Montant');r++;
   const kolaX=xlCol(2+AG_COLS.findIndex(c=>c[0]==='frais_collation'));
   const entrees=AG_COLS.map(([k,l],j)=>[l,F(`${xlCol(j+2)}${rT}`,sums[k])]);
+  const rembs=(data.remboursementsPrets||[]).filter(x=>Number(x.mois)===Number(m)&&!x.annule_le);
+  const rembsCapital=rembs.reduce((a,x)=>a+Number(x.capital_rembourse||0),0),rembsInterets=rembs.reduce((a,x)=>a+Number(x.interets||0),0);
+  if(rembsCapital>0)entrees.push(['Remboursements de prêts — capital (journal dédié)',rembsCapital]);
+  if(rembsInterets>0)entrees.push(['Intérêts sur prêts — journal dédié',rembsInterets]);
   const recDiv=Number(reu.recettes_diverses)||0;
   if(recDiv>0)entrees.push([reu.libelle_recettes||'Recettes diverses',recDiv]);
-  const totB=totE+recDiv;
+  const totB=totE+rembsCapital+rembsInterets+recDiv;
   const sorties=[['kola',"Kola (collation de l'AG)",F(`${kolaX}${rT}`,sums.frais_collation)]];
   if(t)sorties.push(['tontine',`Tontine versée — ${t.beneficiaire_nom}`,Number(t.pot||120000)]);
   cs.filter(c=>c.emprunt>0).forEach(c=>sorties.push(['credit',`Crédit accordé — ${c.membre_nom}`,Number(c.emprunt)]));
@@ -1323,8 +1328,30 @@ function TabTontine({data}){
 }
 
 // ─── PRÊTS ────────────────────────────────────────────────────────────────────
-function TabPrets({data}){
+function TabPrets({data,role,onSaved}){
   const {prets=[]}=data;
+  const [formPret,setFormPret]=useState(null),[capital,setCapital]=useState(''),[interets,setInterets]=useState('0');
+  const [moisPaiement,setMoisPaiement]=useState(()=>new Date().getMonth()+1),[datePaiement,setDatePaiement]=useState(todayISO()),[notePaiement,setNotePaiement]=useState('');
+  const [pretBusy,setPretBusy]=useState(false),[pretMsg,setPretMsg]=useState('');
+  const peutRembourser=!enArchive()&&(role==='Trésorière'||role==='Secrétaire général');
+  const remboursements=data.remboursementsPrets||[];
+  const enregistrerRemboursement=async(p)=>{
+    const v=Math.round(Number(capital)||0),it=Math.round(Number(interets)||0),reste=Math.max(0,Number(p.capital||0)-Number(p.montant_rembourse||0));
+    if(v<=0||it<0){setPretMsg('Saisis un capital positif et des intérêts valides.');return;}
+    if(v>reste){setPretMsg('Le capital remboursé dépasse le capital restant ('+fmt(reste)+' F).');return;}
+    setPretBusy(true);setPretMsg('');
+    try{await supaFetch('/rest/v1/rpc/enregistrer_remboursement_pret',{method:'POST',body:JSON.stringify({p_operation_id:crypto.randomUUID(),p_pret_id:p.id,p_annee:ANNEE,p_mois:moisPaiement,p_date_paiement:datePaiement,p_capital:v,p_interets:it,p_note:notePaiement||null})});
+      setCapital('');setInterets('0');setNotePaiement('');setFormPret(null);const ok=onSaved?await onSaved():true;
+      setPretMsg(ok===false?'Remboursement enregistré, mais actualisation impossible. Recharge avant une nouvelle opération.':'Remboursement enregistré et solde actualisé.');
+    }catch(e){setPretMsg('Remboursement non enregistré : '+(e.message||e));}finally{setPretBusy(false);}
+  };
+  const annulerRemboursement=async(r)=>{
+    const motif=prompt('Motif obligatoire pour annuler ce remboursement :');if(!motif||!motif.trim())return;
+    if(!confirm('Confirmer l’annulation de '+fmt(r.capital_rembourse+r.interets)+' F ? L’historique sera conservé.'))return;
+    setPretBusy(true);setPretMsg('');try{await supaFetch('/rest/v1/rpc/annuler_remboursement_pret',{method:'POST',body:JSON.stringify({p_remboursement_id:r.id,p_motif:motif.trim()})});
+      const ok=onSaved?await onSaved():true;setPretMsg(ok===false?'Annulation effectuée, actualisation impossible. Recharge les données.':'Remboursement annulé ; solde recalculé.');
+    }catch(e){setPretMsg('Annulation refusée : '+(e.message||e));}finally{setPretBusy(false);}
+  };
   const moisActuel=moisCourant();
   const [filtre,setFiltre]=useState('actifs');
   const [ouvert,setOuvert]=useState(null);
@@ -1344,6 +1371,7 @@ function TabPrets({data}){
   const totalCapital=liste.reduce((s,p)=>s+(p.statut==='solde'?0:p.solde),0),totalPen=liste.reduce((s,p)=>s+(p.penalite||0),0);
   const vus=liste.filter(p=>filtre==='tous'||(filtre==='actifs'?(p.statut==='retard'||p.statut==='encours'):p.statut===filtre));
   const reportsTotal=(data.reports||[]).reduce((s,r)=>s+(r.reste_a_payer||0),0);
+  const legacyRemboursements=(data.cotisations||[]).reduce((s,c)=>s+Number(c.remboursement||0),0);
   return(
     <div className="tab-content">
       <div className="stats c3">
@@ -1352,12 +1380,14 @@ function TabPrets({data}){
         <Stat label="Dans les délais" value={nb.encours} tone="brand" icon="clock"/>
       </div>
       {reportsTotal>0&&<Alert type="warn">Impayés 2025 non apurés : <b>{fmt(reportsTotal)} F</b>, suivis dans l’écran Impayés.</Alert>}
+      {legacyRemboursements>0&&<Alert type="warn">Historique antérieur non ventilé : {fmt(legacyRemboursements)} F dans les anciennes saisies AG. Ces montants restent dans les comptes historiques et ne sont affectés à aucun prêt.</Alert>}
       <div className="segmented full" role="tablist" style={{marginBottom:14}}>
         {[['actifs','En cours',nb.retard+nb.encours],nb.encours>0&&nb.retard>0&&['retard','En retard',nb.retard],['solde','Soldés',nb.solde],nb.annule>0&&['annule','Annulés',nb.annule],['tous','Tous',liste.length]].filter(Boolean).map(([k,l,c])=>(
           <button key={k} className={filtre===k?'on':''} onClick={()=>setFiltre(k)} role="tab" aria-selected={filtre===k}>{l}<span className="cnt">{c}</span></button>
         ))}
       </div>
       {vus.length===0&&<Empty icon="check" title="Rien à afficher" text="Aucun prêt dans cette catégorie."/>}
+      {pretMsg&&<div style={{marginBottom:12}}><Alert type={/non enregistré|refusée|impossible|dépasse/i.test(pretMsg)?'danger':'success'}>{pretMsg}</Alert></div>}
       <div className="loans">
       {vus.map((p,i)=>{const cle=p.p.id??i,open=ouvert===cle;return(
         <div className={`loan${open?' open':''}`} key={cle} role="button" tabIndex={0} aria-expanded={open} onClick={()=>setOuvert(open?null:cle)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setOuvert(open?null:cle);}}} style={{cursor:'pointer'}}>
@@ -1381,16 +1411,19 @@ function TabPrets({data}){
               <div style={{textAlign:'right'}}><div className="note">Reste dû</div><Amt v={p.total_du} tone={p.statut==='retard'?'neg':''}/></div>
             </div>
           )}
-          {open&&(()=>{const remb=(data.cotisations||[]).filter(c=>c.membre_nom===p.membre&&(c.remboursement||0)>0).sort((a,b)=>a.mois-b.mois);
-            const autres=prets.filter(x=>x.membre_nom===p.membre&&x.id!==p.p.id).length;
-            return <div className="loan-detail">
+          {open&&(()=>{const remb=remboursements.filter(r=>Number(r.pret_id)===Number(p.p.id));
+                        return <div className="loan-detail">
               <div className="loan-line"><span>Accordé à l’AG du</span><b>{dateJJMM(dateOctroi(p.p))}</b></div>
               <div className="loan-line"><span>Échéance</span><b>{dateJJMM(echeancePret(p.p))}</b></div>
               {p.statut!=='solde'&&<div className="loan-line"><span>Arrêt des pénalités</span><b>{!priseAvantSeptembre(p.p)&&!DATES_AG[12]?'à la cassation de décembre':dateJJMM(new Date(finPenalite(p.p).getTime()-864e5))}</b></div>}
               <div className="loan-line"><span>Capital · remboursé</span><b>{fmt(p.capital)} F · {fmt(p.rembourse)} F</b></div>
-              <div className="loan-sep">Remboursements saisis en AG{autres?' (tous ses prêts)':''}</div>
-              {remb.length?remb.map(c=><div className="loan-line" key={c.mois}><span>AG de {MOIS[c.mois].toLowerCase()}</span><b>{fmt(c.remboursement)} F</b></div>)
-                :<div className="note">Aucun remboursement saisi en AG.</div>}
+              <div className="loan-sep">Journal de ce prêt</div>
+              {remb.length?remb.map(r=><div className="loan-line" key={r.id}><span>{fmtDateFR(r.date_paiement)} · AG {MOIS[r.mois]} · capital {fmt(r.capital_rembourse)} F{r.interets?` + intérêts ${fmt(r.interets)} F`:''}{r.annule_le?' · ANNULÉ':''}</span>{!r.annule_le&&peutRembourser&&<button className="btn btn-secondary" disabled={pretBusy} onClick={e=>{e.stopPropagation();annulerRemboursement(r)}}>Annuler</button>}</div>):<div className="note">Aucun remboursement rattaché à ce prêt.</div>}
+              {peutRembourser&&p.statut!=='annule'&&p.solde>0&&<div onClick={e=>e.stopPropagation()}><button className="btn btn-primary btn-block" onClick={()=>{setFormPret(formPret===p.p.id?null:p.p.id);setCapital('');setInterets('0');setPretMsg('');}}>Enregistrer un remboursement</button>
+                {formPret===p.p.id&&<div className="card" style={{marginTop:10}}><div className="form-row"><div className="field"><label>Capital remboursé (F)</label><input type="number" min="1" max={p.solde} value={capital} onChange={e=>setCapital(e.target.value)}/></div><div className="field"><label>Intérêts (F)</label><input type="number" min="0" value={interets} onChange={e=>setInterets(e.target.value)}/></div></div>
+                  <div className="form-row"><div className="field"><label>Mois de l’AG</label><select value={moisPaiement} onChange={e=>setMoisPaiement(Number(e.target.value))}>{MOIS.slice(1).map((m,i)=><option key={i} value={i+1}>{m}</option>)}</select></div><div className="field"><label>Date du paiement</label><input type="date" value={datePaiement} onChange={e=>setDatePaiement(e.target.value)}/></div></div>
+                  <div className="field"><label>Note facultative</label><input value={notePaiement} onChange={e=>setNotePaiement(e.target.value)} maxLength="300"/></div>
+                  <button className="btn btn-primary btn-block" disabled={pretBusy} onClick={()=>enregistrerRemboursement(p.p)}>{pretBusy?'Enregistrement…':'Valider le remboursement'}</button></div>}</div>}
             </div>;})()}
         </div>
       );})}
@@ -1512,9 +1545,10 @@ function TabDetailAG({data,onSaved}){
   const reuMois=(data.reunions||[]).find(z=>z.mois===moisSel)||{};
   const tontineMois=(data.tontine||[]).find(z=>Number(z.rang)===moisSel&&z.statut==='Reçu');
   const recDivMois=Number(reuMois.recettes_diverses)||0,depDivMois=Number(reuMois.depenses_diverses)||0;
-  const entreesMois=cotsMonth.reduce((s,c)=>s+Number(c.total||0),0)+recDivMois;
+  const rembsMois=(data.remboursementsPrets||[]).filter(x=>Number(x.mois)===moisSel&&!x.annule_le);
+  const entreesMois=cotsMonth.reduce((s,c)=>s+Number(c.total||0),0)+rembsMois.reduce((s,x)=>s+Number(x.capital_rembourse||0)+Number(x.interets||0),0)+recDivMois;
   const sortiesMois=cotsMonth.reduce((s,c)=>s+Number(c.emprunt||0)+Number(c.aide||0)+Number(c.frais_collation||0),0)+(tontineMois?Number(tontineMois.pot||120000):0)+depDivMois;
-  const moisAvecMouvement=cotsMonth.length>0||!!tontineMois||!!(reuMois.date_reunion||recDivMois||depDivMois);
+  const moisAvecMouvement=cotsMonth.length>0||rembsMois.length>0||!!tontineMois||!!(reuMois.date_reunion||recDivMois||depDivMois);
 
   const passerEnSaisie=()=>{
     const loaded=MEMBRES_LISTE.map(nom=>{
@@ -1936,10 +1970,12 @@ const detailPret=(p)=>{
 const dateJour=(iso)=>iso?new Date(String(iso).slice(0,10)+'T00:00:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long',year:'numeric'}):'';
 const situationMembre=(d)=>{
   const c=d.cotisations||[],S=k=>c.reduce((s,x)=>s+(x[k]||0),0);
+  const remboursements=(d.remboursementsPrets||[]).filter(x=>!x.annule_le);
+  const remboursementsTotal=remboursements.reduce((s,x)=>s+Number(x.capital_rembourse||0)+Number(x.interets||0),0);
   const prets=(d.prets||[]).map(p=>({...p,...detailPret(p)}));
   const tontine=d.tontine||[];
   return {
-    verse:S('total'),epargne:S('epargne'),secours:S('secours'),loto:S('loto'),emprunts:S('emprunt'),aides:S('aide'),
+    verse:S('total')+remboursementsTotal,remboursements,remboursementsTotal,epargne:S('epargne'),secours:S('secours'),loto:S('loto'),emprunts:S('emprunt'),aides:S('aide'),
     moisPayes:new Set(c.map(x=>x.mois)).size,
     prets,pretsDu:prets.reduce((s,p)=>s+p.total_du,0),
     impayes:(d.reports||[]).reduce((s,r)=>s+(r.reste_a_payer||0),0),
@@ -1955,7 +1991,8 @@ const construirePDFAg=(jsPDF,logo,data,mois)=>{
   const reunion=(data.reunions||[]).find(r=>Number(r.mois)===Number(mois))||{};
   const tontine=(data.tontine||[]).find(t=>Number(t.rang)===Number(mois)&&t.statut==='Reçu');
   const recettes=Number(reunion.recettes_diverses)||0,depenses=Number(reunion.depenses_diverses)||0;
-  const entrees=cots.reduce((a,c)=>a+Number(c.total||0),0)+recettes;
+  const rembs=(data.remboursementsPrets||[]).filter(x=>Number(x.mois)===Number(mois)&&!x.annule_le);
+  const entrees=cots.reduce((a,c)=>a+Number(c.total||0),0)+rembs.reduce((a,x)=>a+Number(x.capital_rembourse||0)+Number(x.interets||0),0)+recettes;
   const sorties=cots.reduce((a,c)=>a+Number(c.emprunt||0)+Number(c.aide||0)+Number(c.frais_collation||0),0)+(tontine?Number(tontine.pot||120000):0)+depenses;
   const actifs=(data.membres||[]).filter(m=>String(m.statut||'actif')==='actif'),presents=new Set(cots.map(c=>c.membre_nom));
   const absents=actifs.filter(m=>!presents.has(m.nom)),edite=new Date().toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'});
@@ -1989,6 +2026,10 @@ const construirePDFAg=(jsPDF,logo,data,mois)=>{
     foot:[['TOTAL',...cols.map(([k])=>pdfF(total(k))),pdfF(cots.reduce((a,c)=>a+Number(c.total||0),0))]],
     columnStyles:{0:{cellWidth:54},...Object.fromEntries(Array.from({length:cols.length+1},(_,i)=>[i+1,{halign:'right',cellWidth:18.5}]))},
     footStyles:{fillColor:[232,245,232],textColor:20,fontStyle:'bold'}});
+  y=doc.lastAutoTable.finalY+7;
+  if(rembs.length){if(y>174){doc.addPage();y=18;}doc.setFont('helvetica','bold').setFontSize(10).setTextColor(...V).text('REMBOURSEMENTS DE PRÊTS — JOURNAL DÉDIÉ',M,y);y+=3;
+    doc.autoTable({startY:y,margin:{left:M,right:M},theme:'grid',styles:base,headStyles:head,head:[['Membre','Prêt n°','Date','Capital','Intérêts','Total']],body:rembs.map(x=>{const p=(data.prets||[]).find(z=>Number(z.id)===Number(x.pret_id));return [p?.membre_nom||'Membre',String(x.pret_id),fmtDateFR(x.date_paiement),pdfF(x.capital_rembourse),pdfF(x.interets),pdfF(Number(x.capital_rembourse)+Number(x.interets))];}),foot:[['TOTAL','','',pdfF(rembs.reduce((a,x)=>a+Number(x.capital_rembourse),0)),pdfF(rembs.reduce((a,x)=>a+Number(x.interets),0)),pdfF(rembs.reduce((a,x)=>a+Number(x.capital_rembourse)+Number(x.interets),0))]],columnStyles:{3:R,4:R,5:{...R,fontStyle:'bold'}}});
+  }
   y=doc.lastAutoTable.finalY+7;if(y>174){doc.addPage();y=18;}
   doc.setFont('helvetica','bold').setFontSize(10).setTextColor(...V).text('MEMBRES ACTIFS SANS VERSEMENT',M,y);y+=3;
   doc.autoTable({startY:y,margin:{left:M,right:M},theme:'grid',styles:base,headStyles:head,
@@ -2020,10 +2061,11 @@ const pdfF=(n)=>fmt(n).replace(/[\u202f\u00a0]/g,' '); // l'espace fine de toLoc
 const donneesMembre=(data,m)=>({
   cotisations:(data.cotisations||[]).filter(c=>c.membre_nom===m.nom).sort((a,b)=>a.mois-b.mois),
   prets:(data.prets||[]).filter(p=>p.membre_nom===m.nom),
+  remboursementsPrets:(data.remboursementsPrets||[]).filter(r=>(data.prets||[]).some(p=>Number(p.id)===Number(r.pret_id)&&p.membre_nom===m.nom)), 
   tontine:(data.tontine||[]).filter(t=>t.beneficiaire_nom===m.nom),
   reports:(data.reports||[]).filter(r=>r.membre_nom===m.nom),
 });
-const aDesMouvements=(data,m)=>{const d=donneesMembre(data,m);return d.cotisations.length+d.prets.length+d.tontine.length+d.reports.length>0;};
+const aDesMouvements=(data,m)=>{const d=donneesMembre(data,m);return d.cotisations.length+d.prets.length+d.remboursementsPrets.length+d.tontine.length+d.reports.length>0;};
 const construirePDFSituations=(jsPDF,logo,data,liste)=>{
   const doc=new jsPDF({unit:'mm',format:'a4'});
   const W=210,M=14,VERT=[46,107,46];
@@ -2076,6 +2118,7 @@ const construirePDFSituations=(jsPDF,logo,data,liste)=>{
         columnStyles:{3:{halign:'right'},4:{halign:'right'},5:{halign:'right'},6:{halign:'right'}}});
       if(sit.prets.some(p=>p.penalite)){y-=3;doc.setFont('helvetica','italic').setFontSize(7.5).setTextColor(90).text('Pénalités : 10 % du solde par mois de retard. Prêt de janvier à août : dès 2 mois après le prêt, jusqu\'au 30 septembre. Prêt de septembre à décembre : dès 1 mois après, jusqu\'à la cassation.',M,y);y+=6;}
     }else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun prêt en '+ANNEE+'.',M,y+3);y+=9;}
+    if(sit.remboursements.length){titre('Journal des remboursements de prêts');table({head:[['Date','Prêt','AG','Capital remboursé','Intérêts','Total']],body:sit.remboursements.map(x=>{const p=d.prets.find(z=>Number(z.id)===Number(x.pret_id));return [fmtDateFR(x.date_paiement),p?.type_credit||('Prêt n°'+x.pret_id),MOIS[x.mois]||'',pdfF(x.capital_rembourse),pdfF(x.interets),pdfF(Number(x.capital_rembourse)+Number(x.interets))];}),columnStyles:{3:{halign:'right'},4:{halign:'right'},5:{halign:'right'}}});}
     titre('Tontine');
     if(sit.tontine.length)table({head:[['Rang','Mois','Statut','Date','Montant']],body:sit.tontine.map(t=>[t.rang,MOIS[t.rang],t.statut,fmtDateFR(t.date_paiement),pdfF(t.pot||120000)+' F']),columnStyles:{4:{halign:'right'}}});
     else{doc.setFont('helvetica','normal').setFontSize(8.5).setTextColor(60).text('Aucun rang de tontine en '+ANNEE+'.',M,y+3);y+=9;}
@@ -2153,6 +2196,9 @@ const construirePDFGeneral=(jsPDF,logo,data)=>{
     foot:[['TOTAL','','','','','',pdfF(prets.reduce((a,p)=>a+p.solde,0)),pdfF(prets.reduce((a,p)=>a+p.penalite,0)),pdfF(prets.reduce((a,p)=>a+p.total_du,0)),'']],
     columnStyles:{4:R,5:R,6:R,7:R,8:{...R,fontStyle:'bold'}}});
   else{doc.setFont('helvetica','normal').setFontSize(9).setTextColor(60).text('Aucun prêt en cours.',M,y+4);y+=8;}
+  const journalAnnuel=(data.remboursementsPrets||[]).filter(x=>!x.annule_le);
+  if(journalAnnuel.length){y+=6;if(y>175){doc.addPage();y=tete('JOURNAL DES REMBOURSEMENTS DE PRÊTS','Opérations actives de l’exercice — capital et intérêts séparés');}
+    y=tab(y,{head:[['Membre','Prêt n°','AG','Date','Capital remboursé','Intérêts','Total']],body:journalAnnuel.map(x=>{const p=(data.prets||[]).find(z=>Number(z.id)===Number(x.pret_id));return [p?.membre_nom||'Membre',String(x.pret_id),MOIS[x.mois]||'',fmtDateFR(x.date_paiement),pdfF(x.capital_rembourse),pdfF(x.interets),pdfF(Number(x.capital_rembourse)+Number(x.interets))];}),foot:[['TOTAL','','','',pdfF(journalAnnuel.reduce((a,x)=>a+Number(x.capital_rembourse),0)),pdfF(journalAnnuel.reduce((a,x)=>a+Number(x.interets),0)),pdfF(journalAnnuel.reduce((a,x)=>a+Number(x.capital_rembourse)+Number(x.interets),0))]],columnStyles:{4:R,5:R,6:{...R,fontStyle:'bold'}}});}
   y+=6;
   y=tab(y,{head:[['AG','Date','Entrées','Sorties','Solde du mois']],
     body:bils.map(b=>{const r=(data.reunions||[]).find(x=>x.mois===b.mois);return [MOIS[b.mois],fmtDateFR(r&&r.date_reunion),pdfF(b.entrees),pdfF(b.sorties),pdfF(b.solde)];}),
@@ -2703,7 +2749,7 @@ function App(){
     if(!silent)setLoading(true); // rafraîchissement discret après un enregistrement : l'écran reste affiché
     try{
       await chargerExercice();
-      const [m,r,t,p,cots,rep,cal,payments]=await Promise.all([
+      const [m,r,t,p,cots,rep,cal,payments,remboursements]=await Promise.all([
         supaFetch('/rest/v1/membres?select=*&order=nom.asc').catch(()=>null),
         supaFetch('/rest/v1/reunions?select=*&annee=eq.'+ANNEE+'&order=mois.asc').catch(()=>null),
         supaFetch('/rest/v1/tontine?select=*&annee=eq.'+ANNEE+'&order=rang.asc').catch(()=>null),
@@ -2712,15 +2758,16 @@ function App(){
         supaFetch('/rest/v1/reports_impayes?select=*').catch(()=>null),
         supaFetch('/rest/v1/calendrier_reception?select=*&annee=eq.'+ANNEE+'&order=mois.asc').catch(()=>null),
         supaFetch('/rest/v1/paiements_reports?select=*&order=created_at.desc').catch(()=>null),
+        supaFetch('/rest/v1/remboursements_prets?select=*&order=date_paiement.desc').catch(()=>null),
       ]);
       // Normaliser cotisations : ajouter membre_nom depuis le join
       const cotsNorm=(cots||[]).map(c=>({...c,membre_nom:c.membres?.nom||''}));
       // get role
       const bureau=await supaFetch(`/rest/v1/bureau?select=role&id=eq.${_userId}`).catch(()=>[]);
       setRole(bureau?.[0]?.role||'membre');
-      const fresh={membres:m||[],reunions:r||[],tontine:t||[],prets:p||[],cotisations:cotsNorm,reports:rep||[],paiementsReports:payments||[],calendrier:cal||[],synthese:[],_maj:new Date().toISOString(),_charge:{prets:Array.isArray(p),reports:Array.isArray(rep),paiementsReports:Array.isArray(payments)}};
+      const fresh={membres:m||[],reunions:r||[],tontine:t||[],prets:p||[],cotisations:cotsNorm,reports:rep||[],paiementsReports:payments||[],remboursementsPrets:remboursements||[],calendrier:cal||[],synthese:[],_maj:new Date().toISOString(),_charge:{prets:Array.isArray(p),reports:Array.isArray(rep),paiementsReports:Array.isArray(payments),remboursementsPrets:Array.isArray(remboursements)}};
       // Repli hors ligne : dernier chargement réussi, gardé sur l'appareil du membre connecté (effacé à la déconnexion)
-      const ok=[m,r,t,p,cots,rep,cal,payments].every(x=>Array.isArray(x));
+      const ok=[m,r,t,p,cots,rep,cal,payments,remboursements].every(x=>Array.isArray(x));
       if(ok){try{localStorage.setItem(cacheKey(),JSON.stringify(fresh))}catch(e){}majDatesAG(fresh.reunions);setData(fresh);setPerime(null);}
       else{let c=null;try{c=JSON.parse(localStorage.getItem(cacheKey())||'null')}catch(e){}majDatesAG((c||fresh).reunions);setData(c||fresh);setPerime(c?(c._maj||'inconnue'):'aucune');}
       return ok;
@@ -2824,7 +2871,7 @@ function App(){
           {activeTab==='dashboard'&&<TabDashboard data={data} setActiveTab={setActiveTab}/>}
           {activeTab==='membres'&&<TabMembres data={data} role={role}/>}
           {activeTab==='tontine'&&<TabTontine data={data}/>}
-          {activeTab==='prets'&&<TabPrets data={data}/>}
+          {activeTab==='prets'&&<TabPrets data={data} role={role} onSaved={()=>loadData(auth,{silent:true})}/> }
           {activeTab==='reunions'&&<TabReunions data={data}/>}
           {activeTab==='cloture'&&<TabCloture data={data} onDone={()=>{ANNEE_VUE=null;setActiveTab('dashboard');loadData(auth);}}/>}
           {activeTab==='detail'&&!enArchive()&&<TabDetailAG data={data} onSaved={()=>loadData(auth,{silent:true})}/>}
